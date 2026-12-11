@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customer Credits · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    .credit-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 13.5px;
+      background: #eff9ef;
+      border: 1px solid #bef2bc;
+      color: #15803d;
+    }
+    .method-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #e2e8f0;
+    }
+    .method-badge.cash {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #166534;
+    }
+    .method-badge.card {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+      color: #1e40af;
+    }
+    .method-badge.upi, .method-badge.qr {
+      background: #faf5ff;
+      border-color: #e9d5ff;
+      color: #6b21a8;
+    }
+    .phone-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .tx-note {
+      font-size: 11.5px;
+      color: var(--text-med);
+      margin-top: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Customer Credits</h2>
+          <p>Review customer credit top-up transactions, payment sources, and deposit history.</p>
+        </div>
+        <div class="page-head-actions">
+          <a href="customers.html" class="btn btn-sub" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none;">
+            <span>👥 Customer Directory</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Stats Row -->
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Top-Up Transactions</div>
+          <div class="value" id="stat-total-tx">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Total Credits Deposited</div>
+          <div class="value" id="stat-total-amount" style="color: var(--green-dark);">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Display Mode</div>
+          <div class="value" style="font-size: 18px; color: var(--text-med); margin-top: 4px;">Top-Ups Only</div>
+        </div>
+      </div>
+
+      <!-- Credits Transaction Listing Card -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Credits Transaction Listing</h3>
+            <span class="hint" style="display: block; margin-top: 2px; font-size: 12px; color: var(--text-med);">
+              Displays only credit top-up records. Regular order payments and deductions are excluded.
+            </span>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center;">
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search customer name or phone…" />
+            </div>
+            <button class="btn btn-sub btn-sm" id="btn-refresh" title="Refresh">
+              &#8635; Refresh
+            </button>
+          </div>
+        </div>
+
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/customer-credits.js"></script>
+</body>
+</html>

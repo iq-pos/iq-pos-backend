@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Printer Management · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    /* Custom styles for printer management */
+    .section-divider {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-med);
+      margin: 18px 0 10px 0;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .section-divider:first-of-type {
+      margin-top: 4px;
+    }
+
+    .checkbox-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      margin-bottom: 8px;
+      user-select: none;
+    }
+    .checkbox-card:hover {
+      border-color: var(--border-strong, #cbd5e1);
+      background: #f8fafc;
+    }
+    .checkbox-card.checked {
+      border-color: var(--green-border);
+      background: var(--green-light);
+    }
+    .checkbox-card input[type="checkbox"] {
+      margin-top: 3px;
+      width: 16px;
+      height: 16px;
+      accent-color: var(--green);
+      cursor: pointer;
+    }
+    .checkbox-card .card-info .title {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .checkbox-card .card-info .desc {
+      font-size: 11.5px;
+      color: var(--text-med);
+      margin-top: 1px;
+    }
+
+    .badge-lan {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .badge-wifi {
+      background: #f0fdf4;
+      color: #15803d;
+      border: 1px solid #bbf7d0;
+    }
+    .badge-usb {
+      background: #fefce8;
+      color: #a16207;
+      border: 1px solid #fef08a;
+    }
+    .badge-bt {
+      background: #faf5ff;
+      color: #7e22ce;
+      border: 1px solid #e9d5ff;
+    }
+    .badge-default {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fde68a;
+      font-weight: 700;
+    }
+
+    .roles-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .role-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #f1f5f9;
+      color: #475569;
+      border: 1px solid #e2e8f0;
+      white-space: nowrap;
+    }
+    .role-chip.active-receipt {
+      background: #ecfdf5;
+      color: #065f46;
+      border-color: #a7f3d0;
+    }
+    .role-chip.active-kitchen {
+      background: #eff6ff;
+      color: #1e40af;
+      border-color: #bfdbfe;
+    }
+    .role-chip.active-report {
+      background: #fef3c7;
+      color: #92400e;
+      border-color: #fde68a;
+    }
+
+    .group-chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      max-width: 280px;
+    }
+    .group-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: var(--text);
+    }
+    .group-chip.assigned {
+      background: #f0fdf4;
+      border-color: #86efac;
+      color: #166534;
+    }
+    .group-chip .type-tag {
+      font-size: 10px;
+      font-weight: normal;
+      opacity: 0.8;
+      background: rgba(0,0,0,0.06);
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+    .group-picker-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: #ffffff;
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .group-picker-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: #f9fafb;
+      border-bottom: 1px solid var(--border);
+    }
+    .group-picker-toolbar input {
+      flex: 1;
+      height: 32px;
+      font-size: 12.5px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .group-picker-btn {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-med);
+      cursor: pointer;
+    }
+    .group-picker-btn:hover {
+      background: #f1f5f9;
+      color: var(--text);
+    }
+    .group-picker-list {
+      max-height: 190px;
+      overflow-y: auto;
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .group-picker-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .group-picker-item:hover {
+      background: #f8fafc;
+    }
+    .group-picker-item.checked {
+      background: #f0fdf4;
+    }
+    .group-picker-item input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--green);
+      cursor: pointer;
+    }
+    .group-selected-tags {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .group-selected-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #ecfdf5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+      border-radius: 999px;
+      padding: 2px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .group-selected-pill .remove-tag {
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+      opacity: 0.7;
+    }
+    .group-selected-pill .remove-tag:hover {
+      opacity: 1;
+    }
+
+    .detail-popover-text {
+      font-size: 11.5px;
+      color: var(--text-med);
+      line-height: 1.4;
+      margin-top: 3px;
+    }
+
+    .ip-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      background: #f8fafc;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid #e2e8f0;
+      color: #0f172a;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Printers</h2>
+          <p>Configure receipt and kitchen thermal printers, connection settings, receipt headers, and printer groups.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Printer</span>
+        </button>
+      </div>
+
+      <!-- Stat row -->
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Printers</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Enabled Printers</div>
+          <div class="value" id="stat-enabled">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Receipt Printers</div>
+          <div class="value" id="stat-receipt">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Kitchen KOT Printers</div>
+          <div class="value" id="stat-kitchen">—</div>
+        </div>
+      </div>
+
+      <!-- Printers Table Card -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Configured Printers</h3>
+          <div class="toolbar-filters">
+            <select class="filter-select" id="filter-conn" aria-label="Filter by Connection Type">
+              <option value="">All Connections</option>
+              <option value="lan">LAN / Ethernet</option>
+              <option value="wifi">Wi-Fi</option>
+              <option value="usb">USB</option>
+              <option value="bluetooth">Bluetooth</option>
+            </select>
+            <select class="filter-select" id="filter-status" aria-label="Filter by Status">
+              <option value="">All Statuses</option>
+              <option value="enabled">Enabled Only</option>
+              <option value="disabled">Disabled Only</option>
+            </select>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search printer name, IP, group…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Printer Modal -->
+  <div class="modal-backdrop" id="printer-modal">
+    <div class="modal" style="max-width: 640px;">
+      <div class="modal-head">
+        <h3 id="modal-title">Add Printer</h3>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="printer-form">
+        <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
+          <div class="alert alert-error" id="modal-alert" style="display: none;"></div>
+
+          <div id="printer-location-picker"></div>
+
+          <!-- Section 1: Device & Connection -->
+          <div class="section-divider">Device &amp; Connection Details</div>
+
+          <div class="field">
+            <label for="printer_name">Printer Name *</label>
+            <input type="text" id="printer_name" placeholder="e.g. Counter Bill Printer, Kitchen Hot Line" maxlength="150" required />
+            <span class="hint">A friendly name identifying this printer in POS terminals and kitchen screens.</span>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="connection_type">Connection Type *</label>
+              <select id="connection_type">
+                <option value="lan">LAN (Ethernet)</option>
+                <option value="wifi">Wi-Fi</option>
+                <option value="usb">USB</option>
+                <option value="bluetooth">Bluetooth</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="paper_size">Paper Width *</label>
+              <select id="paper_size">
+                <option value="mm80">80mm (Standard Thermal Roll)</option>
+                <option value="mm58">58mm (Compact Roll)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-row" id="network-fields">
+            <div class="field" style="flex: 2;">
+              <label for="ip_address">IP Address *</label>
+              <input type="text" id="ip_address" placeholder="e.g. 192.168.1.51" maxlength="100" />
+              <span class="hint">Static IPv4 address of the printer on your local network.</span>
+            </div>
+
+            <div class="field" style="flex: 1;">
+              <label for="port">Port</label>
+              <input type="number" id="port" value="9100" min="1" max="65535" />
+              <span class="hint">Standard RAW port (default 9100).</span>
+            </div>
+          </div>
+
+          <!-- Section 2: Printer Group Assignment -->
+          <div class="section-divider">Printer Group Selection</div>
+
+          <div class="field">
+            <div style="display:flex; justify-content:space-between; align-items:baseline;">
+              <label>Assigned Printer Groups</label>
+              <span style="font-size:12px; color:var(--text-med);" id="printer-group-count">0 selected</span>
+            </div>
+            <div class="group-picker-box" id="printer-group-picker">
+              <div class="group-picker-toolbar">
+                <input type="text" id="printer-group-search" placeholder="Search printer groups…" />
+                <button type="button" class="group-picker-btn" id="printer-group-select-all">Select All</button>
+                <button type="button" class="group-picker-btn" id="printer-group-clear-all">Clear</button>
+              </div>
+              <div class="group-picker-list" id="printer-group-list"></div>
+            </div>
+            <div class="group-selected-tags" id="printer-group-selected-tags"></div>
+            <span class="hint">Select one or more printer groups to route matching kitchen products with separate receipts per group. Leave unselected to print all items (Default).</span>
+          </div>
+
+          <!-- Section 3: Printing Capabilities & Defaults -->
+          <div class="section-divider">Printing Capabilities &amp; Roles</div>
+
+          <label class="checkbox-card" id="card-is-enabled">
+            <input type="checkbox" id="is_enabled" checked />
+            <div class="card-info">
+              <div class="title">Enable Printer</div>
+              <div class="desc">Printer is active and ready to process incoming print jobs.</div>
+            </div>
+          </label>
+
+          <label class="checkbox-card" id="card-is-default">
+            <input type="checkbox" id="is_default" />
+            <div class="card-info">
+              <div class="title">Set as Default / Primary Printer</div>
+              <div class="desc">Acts as the primary fallback printer for all terminals in this business.</div>
+            </div>
+          </label>
+
+          <div class="field-row">
+            <div style="flex: 1;">
+              <label class="checkbox-card" id="card-order-receipt">
+                <input type="checkbox" id="order_receipt_enabled" checked />
+                <div class="card-info">
+                  <div class="title">Customer Bill Receipts</div>
+                  <div class="desc">Print sales &amp; bill receipts.</div>
+                </div>
+              </label>
+            </div>
+
+            <div style="flex: 1;">
+              <label class="checkbox-card" id="card-kitchen-receipt">
+                <input type="checkbox" id="kitchen_receipt_enabled" checked />
+                <div class="card-info">
+                  <div class="title">Kitchen Orders (KOT)</div>
+                  <div class="desc">Print kitchen order tickets.</div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <label class="checkbox-card" id="card-print-reports">
+            <input type="checkbox" id="print_reports" />
+            <div class="card-info">
+              <div class="title">Daily Reports &amp; Shift Summaries</div>
+              <div class="desc">Enable printing of Z-reports, shift close receipts, and end-of-day audits.</div>
+            </div>
+          </label>
+
+          <!-- Section 4: Store Receipt Header Customization -->
+          <div class="section-divider">Receipt Header Customization (Optional)</div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="business_name">Receipt Business Name</label>
+              <input type="text" id="business_name" placeholder="Leave empty to use default business name" maxlength="255" />
+            </div>
+
+            <div class="field">
+              <label for="phone_number">Receipt Contact Phone</label>
+              <input type="text" id="phone_number" placeholder="e.g. +1 555-0199" maxlength="50" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="addr_line1">Address Line 1</label>
+            <input type="text" id="addr_line1" placeholder="e.g. 123 Main Street" maxlength="255" />
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="addr_line2">Address Line 2</label>
+              <input type="text" id="addr_line2" placeholder="e.g. Suite 400" maxlength="255" />
+            </div>
+            <div class="field">
+              <label for="addr_line3">Address Line 3 / City</label>
+              <input type="text" id="addr_line3" placeholder="e.g. New York, NY" maxlength="255" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="addr_line4">Address Line 4 / Postal Code</label>
+              <input type="text" id="addr_line4" placeholder="e.g. 10001" maxlength="255" />
+            </div>
+            <div class="field">
+              <label for="store_logo_path">Store Logo URL / Path</label>
+              <input type="text" id="store_logo_path" placeholder="e.g. https://... or /uploads/logo.png" />
+            </div>
+          </div>
+
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-submit">Save Printer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/printers.js"></script>
+</body>
+</html>

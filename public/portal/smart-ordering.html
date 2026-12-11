@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Generate QR · Smart Ordering · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    .smart-ordering-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      margin-top: 20px;
+    }
+
+    @media (max-width: 992px) {
+      .smart-ordering-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Business Hero Banner */
+    .business-hero-card {
+      background: linear-gradient(135deg, #ffffff 0%, #f9fafb 100%);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 24px 28px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .business-label-tag {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--green-dark);
+      background: var(--green-light);
+      border: 1px solid var(--green-border);
+      padding: 4px 10px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      display: inline-block;
+      margin-bottom: 6px;
+    }
+
+    .business-main-title {
+      font-size: 26px;
+      font-weight: 800;
+      color: #111827;
+      letter-spacing: -0.4px;
+      line-height: 1.2;
+    }
+
+    .business-subtitle {
+      font-size: 13.5px;
+      color: var(--text-med);
+      margin-top: 4px;
+    }
+
+    /* Mode Selection Card */
+    .mode-select-box {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 26px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .mode-dropdown-control {
+      width: 100%;
+      padding: 12px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #111827;
+      background: #ffffff;
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      outline: none;
+      transition: all 0.2s ease;
+      cursor: pointer;
+    }
+
+    .mode-dropdown-control:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(61, 184, 58, 0.2);
+    }
+
+    .info-callout {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 18px;
+      margin-top: 20px;
+    }
+
+    .info-callout-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #334155;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .info-callout-text {
+      font-size: 13px;
+      color: #64748b;
+      line-height: 1.5;
+    }
+
+    .url-input-group {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .url-input-group input {
+      flex: 1;
+      padding: 10px 14px;
+      font-family: monospace;
+      font-size: 13px;
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 8px;
+      color: #0f172a;
+      outline: none;
+    }
+
+    /* Right Side: QR Placard Card */
+    .qr-preview-container {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 26px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .qr-card-placard {
+      width: 100%;
+      max-width: 360px;
+      background: #ffffff;
+      border: 2px dashed #cbd5e1;
+      border-radius: 18px;
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+      margin-bottom: 20px;
+      position: relative;
+    }
+
+    .placard-brand-tag {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--green);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+    }
+
+    .placard-biz-title {
+      font-size: 22px;
+      font-weight: 800;
+      color: #0f172a;
+      margin-bottom: 4px;
+      letter-spacing: -0.3px;
+    }
+
+    .placard-mode-badge {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #065f46;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      padding: 3px 12px;
+      border-radius: 999px;
+      margin-bottom: 16px;
+    }
+
+    .qr-img-wrapper {
+      width: 220px;
+      height: 220px;
+      background: #ffffff;
+      border-radius: 12px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+      border: 1px solid #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      margin-bottom: 14px;
+      padding: 8px;
+    }
+
+    .qr-img-wrapper img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transition: opacity 0.2s ease;
+    }
+
+    .placard-instructions {
+      font-size: 13px;
+      font-weight: 700;
+      color: #334155;
+    }
+
+    .placard-subtext {
+      font-size: 11.5px;
+      color: #64748b;
+      margin-top: 2px;
+    }
+
+    .qr-actions-bar {
+      display: flex;
+      gap: 10px;
+      width: 100%;
+      max-width: 360px;
+      justify-content: center;
+    }
+
+    .qr-actions-bar button {
+      flex: 1;
+    }
+
+    /* Print Styles */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #printable-qr-placard, #printable-qr-placard * {
+        visibility: visible !important;
+      }
+      #printable-qr-placard {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100vw;
+        height: 100vh;
+        display: flex !important;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px;
+        background: white !important;
+        border: none !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+      }
+      #printable-qr-placard .qr-img-wrapper {
+        width: 320px;
+        height: 320px;
+        box-shadow: none;
+        border: 2px solid #000000;
+      }
+      #printable-qr-placard .placard-biz-title {
+        font-size: 30px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Generate QR</h2>
+          <p>Generate and manage QR codes for Customer Sign Up and Takeaway Ordering.</p>
+        </div>
+      </div>
+
+      <!-- Top Business Name Header -->
+      <div class="business-hero-card">
+        <div>
+          <div class="business-label-tag">Business Name</div>
+          <h1 class="business-main-title" id="business-name-heading">—</h1>
+          <p class="business-subtitle">Customer self-service ordering links and printable QR code placards</p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="badge" style="background: var(--green-light); color: var(--green-dark); font-weight: 700; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--green-border);">
+            Smart Ordering Active
+          </span>
+        </div>
+      </div>
+
+      <!-- 2-Column Grid: Left Controls | Right Dynamic QR -->
+      <div class="smart-ordering-grid">
+        <!-- Left Column: Controls & URL Details -->
+        <div class="mode-select-box">
+          <div style="font-size: 16px; font-weight: 800; color: #0f172a; margin-bottom: 6px;">
+            QR Code Configuration
+          </div>
+          <p style="font-size: 13px; color: var(--text-med); margin-bottom: 18px;">
+            Select which Smart Ordering flow you would like to generate a QR code for:
+          </p>
+
+          <div class="field" style="margin-bottom: 20px;">
+            <label for="mode-select" style="font-size: 13px; font-weight: 700; color: #1e293b; display: block; margin-bottom: 8px;">
+              Select Mode:
+            </label>
+            <select id="mode-select" class="mode-dropdown-control">
+              <option value="signup" selected>Sign Up</option>
+              <option value="takeaway">Takeaway</option>
+            </select>
+          </div>
+
+          <!-- Mode Description Callout -->
+          <div class="info-callout">
+            <div class="info-callout-title">
+              <span>ℹ️</span>
+              <span id="mode-callout-title">Sign Up Flow</span>
+            </div>
+            <p class="info-callout-text" id="mode-description">
+              Customers scan this QR code to access the Smart Ordering Sign-Up page, create their personal account credentials, and seamlessly transition into ordering.
+            </p>
+
+            <div style="margin-top: 14px;">
+              <label style="font-size: 11.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.5px;">
+                Direct Target URL:
+              </label>
+              <div class="url-input-group">
+                <input type="text" id="qr-url-input" readonly value="Loading URL…" />
+                <button type="button" class="btn btn-secondary btn-sm" id="copy-url-btn">Copy</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="open-url-btn" title="Open link in new tab">Open ↗</button>
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border);">
+            <div style="font-size: 12.5px; font-weight: 700; color: var(--text-med); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">
+              Deployment Tips:
+            </div>
+            <ul style="font-size: 13px; color: #64748b; padding-left: 20px; line-height: 1.6;">
+              <li><strong>Takeaway QR:</strong> Place this placard at the front counter or entrance for takeaway self-ordering.</li>
+              <li><strong>Sign Up QR:</strong> Use this QR on flyers, table tents, or receipts to encourage new customer sign-ups.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Right Column: Dynamic QR Code Display -->
+        <div class="qr-preview-container">
+          <div style="font-size: 16px; font-weight: 800; color: #0f172a; margin-bottom: 4px;">
+            Dynamic QR Code Placard
+          </div>
+          <p style="font-size: 13px; color: var(--text-med); margin-bottom: 18px;">
+            Updates automatically based on the selected mode.
+          </p>
+
+          <!-- Printable Placard Card -->
+          <div class="qr-card-placard" id="printable-qr-placard">
+            <div class="placard-brand-tag">IQ Smart Ordering</div>
+            <div class="placard-biz-title" id="placard-business-name">—</div>
+            <div class="placard-mode-badge" id="qr-placard-mode">Sign Up · Customer Registration</div>
+
+            <div class="qr-img-wrapper">
+              <img id="qr-image" src="" alt="Smart Ordering QR Code" />
+            </div>
+
+            <div class="placard-instructions">Scan with Phone Camera to Begin</div>
+            <div class="placard-subtext">No app download required</div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="qr-actions-bar">
+            <button type="button" class="btn btn-secondary" id="download-qr-btn">
+              <span>⬇</span> Download PNG
+            </button>
+            <button type="button" class="btn btn-primary" id="print-qr-btn">
+              <span>🖨</span> Print Placard
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/smart-ordering.js"></script>
+</body>
+</html>

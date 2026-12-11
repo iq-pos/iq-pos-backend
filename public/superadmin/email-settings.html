@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Business Email Settings — IQ POS Super Admin</title>
+  <link rel="stylesheet" href="/superadmin/css/style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+</head>
+
+<body class="dashboard-page">
+  <div class="sa-layout">
+    <!-- Super Admin Sidebar -->
+    <aside class="sa-sidebar">
+      <div class="sa-sidebar-brand">
+        <div class="brand-icon">
+          <i class="fa-solid fa-shield-halved"></i>
+        </div>
+        <div>
+          <div class="brand-title">IQ POS</div>
+          <div class="brand-badge">Super Admin</div>
+        </div>
+      </div>
+
+      <nav class="sa-nav">
+        <div class="sa-nav-section-title">Business Management</div>
+        <a href="/superadmin/dashboard" class="sa-nav-link" id="navPlatformDirectory">
+          <i class="fa-solid fa-store"></i>
+          <span>Platform Business Directory</span>
+        </a>
+
+        <div class="sa-nav-section-title">Business Configuration</div>
+        <div class="sa-nav-group open" id="navGroupBusinessSettings">
+          <div class="sa-nav-group-header">
+            <i class="fa-solid fa-sliders"></i>
+            <span>Business Settings</span>
+            <i class="fa-solid fa-chevron-down sa-group-chevron"></i>
+          </div>
+          <div class="sa-nav-subitems">
+            <a href="/superadmin/email-settings" class="sa-nav-sublink active" id="navBusinessEmailSettings">
+              <i class="fa-solid fa-envelope-circle-check"></i>
+              <span>Business Email Settings</span>
+            </a>
+          </div>
+        </div>
+      </nav>
+
+      <div class="sa-sidebar-footer">
+        <div class="user-tag">
+          <div class="user-avatar" id="userAvatar">SA</div>
+          <span id="usernameDisplay">Super Admin</span>
+        </div>
+        <button id="logoutBtn" class="btn-logout" title="Sign out from Super Admin portal">
+          <i class="fa-solid fa-arrow-right-from-bracket"></i>
+          <span>Logout</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="sa-main-area">
+      <main class="main-content">
+    <!-- Breadcrumb Navigation -->
+    <nav class="breadcrumb-nav">
+      <a href="/superadmin/dashboard" class="breadcrumb-item">
+        <i class="fa-solid fa-house"></i>
+        <span>Dashboard</span>
+      </a>
+      <span class="breadcrumb-separator"><i class="fa-solid fa-chevron-right"></i></span>
+      <span class="breadcrumb-item">Business Settings</span>
+      <span class="breadcrumb-separator"><i class="fa-solid fa-chevron-right"></i></span>
+      <a href="/superadmin/email-settings" class="breadcrumb-item" id="breadcrumbEmailLink">Business Email Settings</a>
+      <span class="breadcrumb-separator" id="breadcrumbEditSep" style="display: none;"><i class="fa-solid fa-chevron-right"></i></span>
+      <span class="breadcrumb-current" id="breadcrumbEditLabel" style="display: none;">Edit Settings</span>
+    </nav>
+
+    <!-- Global Alert Box -->
+    <div id="pageAlertBox" class="alert" style="margin-bottom: 24px; display: none;">
+      <i class="fa-solid fa-circle-info"></i>
+      <span id="pageAlertMsg"></span>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════ -->
+    <!--  VIEW 1: LIST / OVERVIEW VIEW                      -->
+    <!-- ══════════════════════════════════════════════════ -->
+    <div id="listView" class="view-transition">
+      <div class="page-title-row">
+        <div>
+          <h1 class="page-title">Business Email Settings</h1>
+          <p class="page-subtitle">View and configure Google OAuth 2.0 sender accounts and automated report dispatch credentials across businesses</p>
+        </div>
+      </div>
+
+      <!-- Metrics Cards -->
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-icon-box icon-emerald">
+            <i class="fa-solid fa-building"></i>
+          </div>
+          <div class="metric-info">
+            <span class="metric-label">Total Businesses</span>
+            <span class="metric-value" id="metricTotal">--</span>
+          </div>
+        </div>
+
+        <div class="metric-card">
+          <div class="metric-icon-box icon-blue">
+            <i class="fa-solid fa-circle-check"></i>
+          </div>
+          <div class="metric-info">
+            <span class="metric-label">Connected &amp; Active</span>
+            <span class="metric-value" id="metricConnected" style="color: #34d399;">--</span>
+          </div>
+        </div>
+
+        <div class="metric-card">
+          <div class="metric-icon-box icon-amber">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+          </div>
+          <div class="metric-info">
+            <span class="metric-label">Pending Connection</span>
+            <span class="metric-value" id="metricPending" style="color: #fbbf24;">--</span>
+          </div>
+        </div>
+
+        <div class="metric-card">
+          <div class="metric-icon-box icon-purple">
+            <i class="fa-solid fa-envelope-open"></i>
+          </div>
+          <div class="metric-info">
+            <span class="metric-label">Unconfigured</span>
+            <span class="metric-value" id="metricUnconfigured" style="color: #94a3b8;">--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Data Table Card -->
+      <div class="table-card">
+        <div class="table-toolbar">
+          <div class="table-heading">
+            <span>Configured Businesses</span>
+            <span id="businessCountBadge" class="stat-pill" style="margin-left: 8px;">Loading...</span>
+          </div>
+          <div class="table-actions">
+            <div class="search-input-box">
+              <span class="input-icon" style="left: 10px; font-size: 13px;"><i class="fa-solid fa-magnifying-glass"></i></span>
+              <input type="text" id="searchInput" class="search-input" placeholder="Search by business name, ID, email...">
+            </div>
+
+            <select id="statusFilter" class="filter-select">
+              <option value="all">All Statuses</option>
+              <option value="Connected">Connected Only</option>
+              <option value="Pending OAuth">Pending OAuth</option>
+              <option value="Unconfigured">Unconfigured</option>
+            </select>
+
+            <button id="refreshBtn" class="btn-logout" style="color: #10b981; border-color: rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.1);">
+              <i class="fa-solid fa-arrows-rotate" id="refreshIcon"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table id="emailSettingsTable">
+            <thead>
+              <tr>
+                <th>Business ID</th>
+                <th>Company / Business Name</th>
+                <th>Sender Gmail Address</th>
+                <th>Google Client ID</th>
+                <th>Secret Status</th>
+                <th style="text-align: center;">OAuth Status</th>
+                <th>Last Verified</th>
+                <th style="text-align: center;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="emailSettingsTableBody">
+              <tr>
+                <td colspan="8" class="empty-state">
+                  <span class="spinner"></span>
+                  <p style="margin-top: 12px;">Loading business email configurations...</p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════ -->
+    <!--  VIEW 2: EDIT FORM VIEW                            -->
+    <!-- ══════════════════════════════════════════════════ -->
+    <div id="editView" class="view-transition" style="display: none;">
+      <div class="form-card">
+        <div class="form-header-box">
+          <div class="form-header-title">
+            <div class="modal-icon">
+              <i class="fa-solid fa-envelope-circle-check"></i>
+            </div>
+            <div>
+              <h2 id="editFormTitle">Edit Business Email Settings</h2>
+              <p id="editFormSubtitle">Configure Google OAuth 2.0 to deliver PDF analytics reports from IQ POS.</p>
+            </div>
+          </div>
+          <button type="button" id="backToListBtn" class="btn-back">
+            <i class="fa-solid fa-arrow-left"></i>
+            <span>Back to Settings</span>
+          </button>
+        </div>
+
+        <!-- Connection Status Banner -->
+        <div class="oauth-status-banner">
+          <div class="oauth-status-left">
+            <span class="status-indicator-label">Gmail OAuth Status:</span>
+            <span id="oauthStatusBadge" class="badge-pill badge-inactive">
+              <i class="fa-solid fa-circle-xmark"></i> Not Connected
+            </span>
+          </div>
+          <div id="oauthLastTested" class="oauth-status-right" style="font-size: 11.5px; color: #94a3b8;">
+            Last verified: Never
+          </div>
+        </div>
+
+        <form id="emailSettingsForm">
+          <!-- Target Business Selection / Display -->
+          <div class="form-group">
+            <label class="form-label" for="editBusinessSelect">Target Business / Company</label>
+            <div class="input-container">
+              <span class="input-icon"><i class="fa-solid fa-store"></i></span>
+              <select id="editBusinessSelect" class="form-control" style="padding-left: 40px;" required>
+                <option value="">-- Select a business --</option>
+              </select>
+            </div>
+            <span class="form-hint" id="selectedBizDetails" style="display: none;"></span>
+          </div>
+
+          <!-- Sender Gmail Address -->
+          <div class="form-group">
+            <label class="form-label" for="senderEmailInput">Sender Gmail Address</label>
+            <div class="input-container">
+              <span class="input-icon"><i class="fa-regular fa-envelope"></i></span>
+              <input type="email" id="senderEmailInput" class="form-control"
+                placeholder="e.g. restaurant.reports@gmail.com" required>
+            </div>
+            <span class="form-hint">The authenticated Google account used to dispatch outgoing PDF reports.</span>
+          </div>
+
+          <!-- Google Client ID -->
+          <div class="form-group">
+            <label class="form-label" for="clientIdInput">Google Client ID</label>
+            <div class="input-container">
+              <span class="input-icon"><i class="fa-solid fa-id-card"></i></span>
+              <input type="text" id="clientIdInput" class="form-control"
+                placeholder="e.g. 1234567890-xxx.apps.googleusercontent.com" required>
+            </div>
+          </div>
+
+          <!-- Google Client Secret -->
+          <div class="form-group">
+            <label class="form-label" for="clientSecretInput">Google Client Secret</label>
+            <div class="input-container">
+              <span class="input-icon"><i class="fa-solid fa-key"></i></span>
+              <input type="password" id="clientSecretInput" class="form-control" placeholder="Enter Google Client Secret">
+            </div>
+            <span id="secretStatusHint" class="form-hint" style="color: #94a3b8;">
+              Encrypted with AES-256-GCM on server. Never exposed in API responses.
+            </span>
+          </div>
+
+          <!-- Authorized Redirect URI -->
+          <div class="form-group">
+            <label class="form-label">Authorized Redirect URI (Add this to Google Cloud Console)</label>
+            <div class="copy-input-box">
+              <input type="text" id="redirectUriDisplay" class="form-control copy-input" readonly
+                value="http://localhost:5000/api/superadmin/email-settings/oauth/callback">
+              <button type="button" id="copyRedirectUriBtn" class="btn-copy" title="Copy to clipboard">
+                <i class="fa-regular fa-copy"></i>
+                <span id="copyBtnText">Copy</span>
+              </button>
+            </div>
+            <span class="form-hint">
+              In Google Cloud Console -> Credentials -> OAuth 2.0 Client IDs, add this exact URI to <strong>Authorized redirect URIs</strong>.
+            </span>
+          </div>
+
+          <!-- Form Actions Footer -->
+          <div class="form-actions-row">
+            <div class="footer-left">
+              <button type="button" id="connectGmailBtn" class="btn-google-oauth"
+                title="Authorize Gmail sending via Google OAuth 2.0">
+                <i class="fa-brands fa-google"></i>
+                <span>Connect Gmail</span>
+              </button>
+
+              <button type="button" id="testEmailBtn" class="btn-test-action" title="Send a verification email">
+                <i class="fa-solid fa-paper-plane"></i>
+                <span>Test Email</span>
+              </button>
+            </div>
+
+            <div class="footer-right">
+              <button type="button" id="cancelEditBtn" class="btn-logout"
+                style="color: #cbd5e1; border-color: #334155; background: #1e293b;">
+                Cancel
+              </button>
+              <button type="submit" id="saveEmailConfigBtn" class="btn-primary"
+                style="width: auto; margin-top: 0; padding: 9px 22px;">
+                <i class="fa-solid fa-floppy-disk"></i>
+                <span>Save Credentials</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </main>
+  </div>
+  </div>
+
+  <script src="/superadmin/js/auth.js"></script>
+  <script src="/superadmin/js/email-settings.js"></script>
+</body>
+
+</html>

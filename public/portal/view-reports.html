@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>View Reports · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head" style="display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+        <div>
+          <h2>View Reports</h2>
+          <p>Track background PDF generation jobs and view or download all generated report files.</p>
+        </div>
+        <a href="reports.html" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">
+          <span>←</span> Back to Reports
+        </a>
+      </div>
+
+      <!-- Currently Generating Active Jobs Banner -->
+      <div id="active-jobs-banner" class="rep-active-banner" style="display: none;"></div>
+
+      <!-- Generated Reports History Table -->
+      <div class="sales-filter-card" style="padding: 0; overflow: hidden;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e2e8f0;">
+          <div style="display: flex; align-items: center; gap: 10px; font-weight: 700; color: #0f172a; font-size: 15px;">
+            <span>📄</span>
+            <span>Generated Reports</span>
+            <span class="rep-count-pill" id="generated-total-badge">0 total</span>
+            <span class="rep-count-pill">Latest 20 kept</span>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <select id="filter-report-type" class="rep-portal-select" aria-label="Filter generated reports by type">
+              <option value="all">All Reports</option>
+              <option value="today">Today's Report</option>
+              <option value="products">Product Report</option>
+              <option value="category">Category Report</option>
+              <option value="hourly">Hourly Report</option>
+            </select>
+            <button type="button" class="btn btn-secondary" id="btn-refresh-jobs" style="font-weight: 600;">
+              ↻ Refresh
+            </button>
+          </div>
+        </div>
+
+        <div id="generated-reports-body">
+          <div class="state" style="padding: 40px 20px; text-align: center;">
+            <span class="emoji">⏳</span>
+            <p>Loading generated reports…</p>
+          </div>
+        </div>
+
+        <div id="generated-pagination" class="rep-portal-pagination" style="display: none;">
+          <span id="pagination-summary">Page 1 of 1</span>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn btn-secondary" id="btn-prev-page">← Previous</button>
+            <button type="button" class="btn btn-secondary" id="btn-next-page">Next →</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Authenticated PDF Preview Modal -->
+  <div id="pdf-preview-modal" class="rep-portal-modal-backdrop" style="display: none;">
+    <div class="rep-portal-pdf-modal">
+      <div class="rep-portal-pdf-modal-head">
+        <div id="pdf-modal-title" style="font-weight: 700; color: #0f172a; font-size: 14px;">Report Preview</div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <a id="pdf-modal-download" href="#" download="report.pdf" class="btn btn-primary" style="text-decoration: none; font-weight: 700;">
+            📥 Download PDF
+          </a>
+          <button type="button" class="btn btn-secondary" id="pdf-modal-close">Close</button>
+        </div>
+      </div>
+      <iframe id="pdf-modal-frame" title="PDF Preview" style="flex: 1; width: 100%; border: none; background: #f1f5f9;"></iframe>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/view-reports.js"></script>
+</body>
+</html>

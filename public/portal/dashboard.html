@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Admin Panel</h2>
+          <p id="welcome">Catalogue, terminals and staff for this business.</p>
+        </div>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Tables</div>
+          <div class="value" id="stat-tables">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Customers</div>
+          <div class="value" id="stat-customers">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Categories</div>
+          <div class="value" id="stat-categories">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Products</div>
+          <div class="value" id="stat-products">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Terminals</div>
+          <div class="value" id="stat-terminals">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Users</div>
+          <div class="value" id="stat-users">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Coupons</div>
+          <div class="value" id="stat-coupons">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Modules</h3>
+        </div>
+        <div class="module-grid" id="module-grid"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/dashboard.js"></script>
+</body>
+</html>

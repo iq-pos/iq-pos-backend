@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analytics Dashboard · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main" style="background: #f8fafc;">
+      <!-- Top Header -->
+      <div class="page-head" style="margin-bottom: 20px;">
+        <div>
+          <h2>Analytics Dashboard</h2>
+          <p>Monitor your restaurant's performance and growth metrics.</p>
+        </div>
+        <div class="analytics-header-controls">
+          <div class="analytics-date-box">
+            <span style="font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Range:</span>
+            <input type="date" id="analytics-start-date" />
+            <span class="analytics-date-sep">–</span>
+            <input type="date" id="analytics-end-date" />
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-analytics-apply" style="height: 42px; padding: 0 18px;">
+            Apply Filter
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab Bar Selector -->
+      <div class="analytics-tab-bar" id="analytics-tabs">
+        <button type="button" class="analytics-tab-btn active" data-tab="overview">
+          <span class="tab-icon">📊</span>
+          <span>Overview</span>
+        </button>
+        <button type="button" class="analytics-tab-btn" data-tab="productAnalysis">
+          <span class="tab-icon">📦</span>
+          <span>Product Analysis</span>
+        </button>
+        <button type="button" class="analytics-tab-btn" data-tab="categoryAnalysis">
+          <span class="tab-icon">🗂️</span>
+          <span>Category Analysis</span>
+        </button>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- VIEW 1: OVERVIEW                                         -->
+      <!-- ======================================================== -->
+      <div id="view-overview">
+        <!-- 4 Top Summary Cards -->
+        <div class="analytics-summary-grid">
+          <!-- Card 1: Total Orders -->
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background: #ecfdf5; color: #10b981;">📋</div>
+              <span class="analytics-badge" id="card-growth-orders" style="background: #d1fae5; color: #059669;">+0.0%</span>
+            </div>
+            <div class="analytics-card-lbl">Total Orders</div>
+            <div class="analytics-card-val" id="val-total-orders">—</div>
+          </div>
+
+          <!-- Card 2: Completed -->
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background: #eff6ff; color: #3b82f6;">✓</div>
+              <span class="analytics-badge" id="card-rate-completed" style="background: #dbeafe; color: #2563eb;">0% Rate</span>
+            </div>
+            <div class="analytics-card-lbl">Completed</div>
+            <div class="analytics-card-val" id="val-completed-orders">—</div>
+          </div>
+
+          <!-- Card 3: Pending -->
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background: #fffbeb; color: #f59e0b;">⏳</div>
+              <span class="analytics-badge" style="background: #fef3c7; color: #d97706;">Avg 12m</span>
+            </div>
+            <div class="analytics-card-lbl">Pending</div>
+            <div class="analytics-card-val" id="val-pending-orders">—</div>
+          </div>
+
+          <!-- Card 4: Cancelled -->
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background: #fef2f2; color: #ef4444;">✕</div>
+              <span class="analytics-badge" id="card-rate-cancelled" style="background: #fee2e2; color: #dc2626;">0%</span>
+            </div>
+            <div class="analytics-card-lbl">Cancelled</div>
+            <div class="analytics-card-val" id="val-cancelled-orders">—</div>
+          </div>
+        </div>
+
+        <!-- 3-Column Section -->
+        <div class="analytics-tri-grid">
+          <!-- Column 1: Revenue Analysis Bar Chart -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width: 36px; height: 36px; background: #ecfdf5; color: #10b981; font-size: 18px;">💳</div>
+                <div class="chart-panel-title">Revenue Analysis</div>
+              </div>
+              <span class="badge" style="background: #f1f5f9; color: #0f172a; font-weight: 700;">Weekly</span>
+            </div>
+
+            <div class="chart-subhead-row">
+              <div>
+                <div style="font-size: 11px; font-weight: 700; color: #94a3b8; letter-spacing: 0.5px; text-transform: uppercase;">Net Sales Revenue</div>
+                <div class="chart-big-metric" style="margin-top: 4px;">
+                  <span id="val-net-sales-revenue">—</span>
+                  <span class="analytics-badge" id="card-growth-revenue" style="background: #d1fae5; color: #059669; font-size: 12px;">+0.0%</span>
+                </div>
+              </div>
+
+              <div class="chart-nav-controls">
+                <span id="chart-window-lbl" style="font-size: 11px; font-weight: 600; color: #64748b; margin-right: 6px;">Day 1 – 7</span>
+                <button type="button" class="chart-nav-btn" id="btn-chart-prev" title="Previous 7 days">&lsaquo;</button>
+                <button type="button" class="chart-nav-btn" id="btn-chart-next" title="Next 7 days">&rsaquo;</button>
+              </div>
+            </div>
+
+            <!-- 7-Day Bar Chart Visual -->
+            <div class="barchart-wrap" id="barchart-host">
+              <div class="barchart-gridlines">
+                <div class="barchart-gridline"></div>
+                <div class="barchart-gridline"></div>
+                <div class="barchart-gridline"></div>
+                <div class="barchart-gridline"></div>
+              </div>
+              <div class="barchart-bars-row" id="barchart-bars-row">
+                <!-- Slices rendered dynamically -->
+              </div>
+              <div class="barchart-days-row" id="barchart-days-row">
+                <!-- Day labels rendered dynamically -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Column 2: Sales Summary Card -->
+          <div class="chart-panel-card" style="justify-content: space-between;">
+            <div>
+              <div class="chart-panel-head">
+                <div class="chart-panel-title-wrap">
+                  <div class="analytics-card-icon" style="width: 36px; height: 36px; background: #f0fdf4; color: #10b981; font-size: 18px;">📊</div>
+                  <div>
+                    <div class="chart-panel-title">Sales Summary</div>
+                    <div style="font-size: 11px; color: #64748b;" id="summary-date-sub">—</div>
+                  </div>
+                </div>
+              </div>
+              <div class="divider" style="height: 1px; background: #f1f5f9; margin-bottom: 12px;"></div>
+
+              <div class="metric-row-item">
+                <div class="metric-row-item-left">
+                  <div class="metric-pill-icon" style="background: #ecfdf5; color: #10b981;">💵</div>
+                  <span style="font-weight: 500; color: #64748b;">Total Sales</span>
+                </div>
+                <span style="font-weight: 700; color: #0f172a;" id="val-summary-total-sales">—</span>
+              </div>
+
+              <div class="metric-row-item">
+                <div class="metric-row-item-left">
+                  <div class="metric-pill-icon" style="background: #fff7ed; color: #f59e0b;">🏷️</div>
+                  <span style="font-weight: 500; color: #64748b;">Total Discount</span>
+                </div>
+                <span style="font-weight: 700; color: #d97706;" id="val-summary-total-discount">—</span>
+              </div>
+
+              <div class="metric-row-item">
+                <div class="metric-row-item-left">
+                  <div class="metric-pill-icon" style="background: #eff6ff; color: #3b82f6;">🧾</div>
+                  <span style="font-weight: 500; color: #64748b;">Total Tax</span>
+                </div>
+                <span style="font-weight: 700; color: #2563eb;" id="val-summary-total-tax">—</span>
+              </div>
+            </div>
+
+            <div>
+              <div class="divider" style="height: 1px; background: #f1f5f9; margin-bottom: 10px;"></div>
+              <div class="highlight-green-card">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span style="color:#059669; font-size:18px;">📈</span>
+                  <span style="font-weight: 700; color: #059669; font-size: 13px;">Net Sales</span>
+                </div>
+                <span style="font-size: 16px; font-weight: 800; color: #059669;" id="val-summary-net-sales">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Column 3: Product & Category Analysis Card -->
+          <div class="chart-panel-card" style="justify-content: space-between;">
+            <div>
+              <div class="chart-panel-head">
+                <div class="chart-panel-title-wrap">
+                  <div class="analytics-card-icon" style="width: 36px; height: 36px; background: #eff6ff; color: #3b82f6; font-size: 18px;">🍩</div>
+                  <div>
+                    <div class="chart-panel-title" style="font-size: 15px;">Product &amp; Category</div>
+                    <div style="font-size: 11px; color: #64748b;">Menu performance &amp; insights</div>
+                  </div>
+                </div>
+              </div>
+              <div class="divider" style="height: 1px; background: #f1f5f9; margin-bottom: 16px;"></div>
+
+              <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px;">
+                <div class="metric-pill-icon" style="background: #ecfdf5; color: #10b981;">📦</div>
+                <span style="font-size: 13px; font-weight: 600; color: #334155;">Product Sales Ranking</span>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <div class="metric-pill-icon" style="background: #eff6ff; color: #3b82f6;">🗂️</div>
+                <span style="font-size: 13px; font-weight: 600; color: #334155;">Category Revenue Share</span>
+              </div>
+            </div>
+
+            <div style="margin-top: 24px;">
+              <button type="button" class="btn btn-primary" id="btn-goto-product-analysis" style="width: 100%; height: 44px; background: #3b82f6; border-radius: 12px; font-weight: 700;">
+                <span>View Analysis</span> &#8594;
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2-Column Breakdown Row -->
+        <div class="analytics-dual-grid">
+          <!-- Payment Method Breakdown -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width: 36px; height: 36px; background: #f0fdf4; color: #10b981; font-size: 18px;">💳</div>
+                <div class="chart-panel-title" style="font-size: 16px;">Payment Method Breakdown</div>
+              </div>
+            </div>
+            <div id="payment-breakdown-list">
+              <div class="state"><span class="emoji">⏳</span><p>Loading breakdown…</p></div>
+            </div>
+          </div>
+
+          <!-- Order Type Breakdown -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width: 36px; height: 36px; background: #fef2f2; color: #ef4444; font-size: 18px;">🍽️</div>
+                <div class="chart-panel-title" style="font-size: 16px;">Order Type Breakdown</div>
+              </div>
+            </div>
+            <div id="order-type-breakdown-list">
+              <div class="state"><span class="emoji">⏳</span><p>Loading breakdown…</p></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- VIEW 2: PRODUCT ANALYSIS                                 -->
+      <!-- ======================================================== -->
+      <div id="view-productAnalysis" style="display: none;">
+        <!-- Product Summary Cards (4 Cards) -->
+        <div class="analytics-summary-grid">
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#ecfdf5; color:#10b981;">🏆</div>
+              <span class="analytics-badge" style="background:#d1fae5; color:#059669;">Best Performer</span>
+            </div>
+            <div class="analytics-card-lbl">Top Overall Product</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="prod-best-name">—</div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="prod-best-meta">—</div>
+          </div>
+
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#eff6ff; color:#3b82f6;">📦</div>
+              <span class="analytics-badge" style="background:#dbeafe; color:#2563eb;">High Volume</span>
+            </div>
+            <div class="analytics-card-lbl">Most Units Sold</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="prod-units-name">—</div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="prod-units-meta">—</div>
+          </div>
+
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#f5f3ff; color:#8b5cf6;">💰</div>
+              <span class="analytics-badge" style="background:#ede9fe; color:#7c3aed;">Top Revenue</span>
+            </div>
+            <div class="analytics-card-lbl">Top Sales Value</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="prod-sales-name">—</div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="prod-sales-meta">—</div>
+          </div>
+
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#fff7ed; color:#f59e0b;">⚠️</div>
+              <span class="analytics-badge" style="background:#ffedd5; color:#c2410c;">Attention</span>
+            </div>
+            <div class="analytics-card-lbl">Needs Promotion</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="prod-att-name">—</div>
+            <div style="font-size:12px; color:#dc2626; margin-top:2px;" id="prod-att-meta">—</div>
+          </div>
+        </div>
+
+        <!-- 2-Column Product Rankings -->
+        <div class="analytics-dual-grid">
+          <!-- Top 5 High-Value Products -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width:36px; height:36px; background:#eff6ff; color:#3b82f6; font-size:18px;">💎</div>
+                <div>
+                  <div class="chart-panel-title" style="font-size:16px;">Top 5 High-Value Products</div>
+                  <div style="font-size:11px; color:#64748b;">Ranked by gross sales revenue</div>
+                </div>
+              </div>
+            </div>
+            <div id="prod-top5-highvalue-list">
+              <div class="state"><span class="emoji">⏳</span><p>Loading products…</p></div>
+            </div>
+          </div>
+
+          <!-- Top 5 Most Sold Products -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width:36px; height:36px; background:#ecfdf5; color:#10b981; font-size:18px;">🔥</div>
+                <div>
+                  <div class="chart-panel-title" style="font-size:16px;">Top 5 Most Sold Products</div>
+                  <div style="font-size:11px; color:#64748b;">Ranked by total units sold</div>
+                </div>
+              </div>
+            </div>
+            <div id="prod-top5-mostsold-list">
+              <div class="state"><span class="emoji">⏳</span><p>Loading products…</p></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Low 5 Performing Products -->
+        <div class="chart-panel-card" style="margin-bottom: 24px;">
+          <div class="chart-panel-head">
+            <div class="chart-panel-title-wrap">
+              <div class="analytics-card-icon" style="width:36px; height:36px; background:#fef2f2; color:#ef4444; font-size:18px;">📉</div>
+              <div>
+                <div class="chart-panel-title" style="font-size:16px;">Bottom 5 Performing Products</div>
+                <div style="font-size:11px; color:#64748b;">Items with low sales volume needing review</div>
+              </div>
+            </div>
+          </div>
+          <div id="prod-low5-list">
+            <div class="state"><span class="emoji">⏳</span><p>Loading items…</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- VIEW 3: CATEGORY ANALYSIS                                -->
+      <!-- ======================================================== -->
+      <div id="view-categoryAnalysis" style="display: none;">
+        <!-- Category Summary Cards (4 Cards) -->
+        <div class="analytics-summary-grid">
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#ecfdf5; color:#10b981;">🏆</div>
+              <span class="analytics-badge" style="background:#d1fae5; color:#059669;">Top Category</span>
+            </div>
+            <div class="analytics-card-lbl">Best Performer</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="cat-best-name">—</div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="cat-best-meta">—</div>
+          </div>
+
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#eff6ff; color:#3b82f6;">📦</div>
+              <span class="analytics-badge" style="background:#dbeafe; color:#2563eb;">Volume Leader</span>
+            </div>
+            <div class="analytics-card-lbl">Most Units Sold</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="cat-units-name">—</div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="cat-units-meta">—</div>
+          </div>
+
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#f5f3ff; color:#8b5cf6;">💰</div>
+              <span class="analytics-badge" style="background:#ede9fe; color:#7c3aed;">Revenue Leader</span>
+            </div>
+            <div class="analytics-card-lbl">Top Sales Value</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="cat-sales-name">—</div>
+            <div style="font-size:12px; color:#64748b; margin-top:2px;" id="cat-sales-meta">—</div>
+          </div>
+
+          <div class="analytics-card">
+            <div class="analytics-card-top">
+              <div class="analytics-card-icon" style="background:#fff7ed; color:#f59e0b;">⚠️</div>
+              <span class="analytics-badge" style="background:#ffedd5; color:#c2410c;">Attention</span>
+            </div>
+            <div class="analytics-card-lbl">Low Sales Volume</div>
+            <div class="analytics-card-val" style="font-size:18px;" id="cat-att-name">—</div>
+            <div style="font-size:12px; color:#dc2626; margin-top:2px;" id="cat-att-meta">—</div>
+          </div>
+        </div>
+
+        <!-- 2-Column Category Rankings -->
+        <div class="analytics-dual-grid">
+          <!-- Top 5 High-Value Categories -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width:36px; height:36px; background:#eff6ff; color:#3b82f6; font-size:18px;">💎</div>
+                <div>
+                  <div class="chart-panel-title" style="font-size:16px;">Top 5 High-Value Categories</div>
+                  <div style="font-size:11px; color:#64748b;">Ranked by sales revenue contribution</div>
+                </div>
+              </div>
+            </div>
+            <div id="cat-top5-highvalue-list">
+              <div class="state"><span class="emoji">⏳</span><p>Loading categories…</p></div>
+            </div>
+          </div>
+
+          <!-- Top 5 Most Sold Categories -->
+          <div class="chart-panel-card">
+            <div class="chart-panel-head">
+              <div class="chart-panel-title-wrap">
+                <div class="analytics-card-icon" style="width:36px; height:36px; background:#ecfdf5; color:#10b981; font-size:18px;">🔥</div>
+                <div>
+                  <div class="chart-panel-title" style="font-size:16px;">Top 5 Most Sold Categories</div>
+                  <div style="font-size:11px; color:#64748b;">Ranked by total quantity sold</div>
+                </div>
+              </div>
+            </div>
+            <div id="cat-top5-mostsold-list">
+              <div class="state"><span class="emoji">⏳</span><p>Loading categories…</p></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Low 5 Performing Categories -->
+        <div class="chart-panel-card" style="margin-bottom: 24px;">
+          <div class="chart-panel-head">
+            <div class="chart-panel-title-wrap">
+              <div class="analytics-card-icon" style="width:36px; height:36px; background:#fef2f2; color:#ef4444; font-size:18px;">📉</div>
+              <div>
+                <div class="chart-panel-title" style="font-size:16px;">Bottom Performing Categories</div>
+                <div style="font-size:11px; color:#64748b;">Categories with lowest revenue volume</div>
+              </div>
+            </div>
+          </div>
+          <div id="cat-low5-list">
+            <div class="state"><span class="emoji">⏳</span><p>Loading categories…</p></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/analytics.js"></script>
+</body>
+</html>
+

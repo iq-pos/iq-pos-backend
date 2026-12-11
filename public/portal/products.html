@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Product Inventory · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Product Inventory</h2>
+          <p>Products and combo products. Assign modifiers centrally under Modifier Sets.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-secondary portal-excel-btn" id="excel-bulk-btn" type="button">
+            <span>📄</span><span>Add Bulk Product using Excel</span>
+          </button>
+          <button class="btn btn-secondary" id="bulk-btn">
+            <span>+</span><span>Bulk Add</span>
+          </button>
+          <button class="btn btn-primary" id="add-btn">
+            <span>+</span><span>Add Product</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Normal</div>
+          <div class="value" id="stat-normal">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Combo</div>
+          <div class="value" id="stat-combo">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <h3>Products</h3>
+            <span class="badge badge-primary" id="selected-category-badge" style="display:none;"></span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div class="category-filter-box">
+              <select id="category-filter" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border-soft);font-size:13px;font-weight:600;color:var(--text-dark);background:var(--bg-card);cursor:pointer;">
+                <option value="">All Categories</option>
+              </select>
+            </div>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search name, SKU or brand…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit one product -->
+  <div class="modal-backdrop" id="product-modal">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h3 id="modal-title">Add Product</h3>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="product-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+          <div id="prod-edit-loc-banner" style="display:none;"></div>
+
+          <div class="field">
+            <label>Product type</label>
+            <div class="type-picker" id="type-picker"></div>
+          </div>
+
+          <div id="product-fields"></div>
+          <div id="type-extras"></div>
+          <div id="product-location-picker"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Save Product</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Bulk: pick a product type -->
+  <div class="modal-backdrop" id="bulk-type-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Bulk Add Products</h3>
+        <button class="modal-close" id="bulk-type-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">
+          Which kind of product are you adding? Every row uses that type's
+          fields and rules, the same ones the single Add Product form applies.
+        </p>
+        <div class="type-picker type-picker-stacked" id="bulk-type-picker"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="bulk-type-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bulk: the row grid -->
+  <div class="modal-backdrop" id="bulk-modal">
+    <div class="modal modal-full">
+      <div class="modal-head">
+        <h3 id="bulk-title">Bulk Add</h3>
+        <button class="modal-close" id="bulk-close">&times;</button>
+      </div>
+
+      <div class="modal-body bulk-body">
+        <div class="alert alert-error" id="bulk-alert"></div>
+
+        <div id="bulk-location-picker"></div>
+
+        <div class="bulk-toolbar">
+          <div class="bulk-count" id="bulk-count">0 rows</div>
+          <div class="bulk-toolbar-actions">
+            <button type="button" class="btn btn-secondary" id="bulk-add-row">Add Row</button>
+            <button type="button" class="btn btn-secondary" id="bulk-add-ten">Add 10 Rows</button>
+          </div>
+        </div>
+
+        <div class="bulk-rows" id="bulk-rows"></div>
+
+        <div class="bulk-progress" id="bulk-progress">
+          <div class="bulk-progress-head">
+            <span id="bulk-progress-label">Uploading…</span>
+            <span id="bulk-progress-count"></span>
+          </div>
+          <div class="bulk-progress-track"><div class="bulk-progress-fill" id="bulk-progress-fill"></div></div>
+        </div>
+
+        <div class="bulk-results" id="bulk-results"></div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="bulk-cancel">Close</button>
+        <button type="button" class="btn btn-primary" id="bulk-upload">Upload Products</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bulk Validation Error Popup -->
+  <div class="modal-backdrop" id="bulk-validation-modal">
+    <div class="modal" style="max-width: 520px;">
+      <div class="modal-head">
+        <h3 id="bulk-validation-title">Validation Errors</h3>
+        <button class="modal-close" id="bulk-validation-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:13px;color:var(--text-med);margin-bottom:12px;">
+          Fix the following issues before uploading. Nothing has been sent yet.
+        </p>
+        <div class="validation-modal-list" id="bulk-validation-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" id="bulk-validation-ok">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Excel Bulk Product Upload Modal -->
+  <div class="modal-backdrop" id="excel-bulk-modal">
+    <div class="modal modal-wide" id="excel-bulk-dialog">
+      <div class="modal-head">
+        <div>
+          <h3 id="excel-modal-title">Add Bulk Product using Excel</h3>
+          <p class="portal-xl-sub" id="excel-modal-subtitle">
+            Download an Excel template or upload a filled .xlsx / .xls file for preview and validation.
+          </p>
+        </div>
+        <button class="modal-close" id="excel-modal-close" type="button">&times;</button>
+      </div>
+      <div class="modal-body" id="excel-modal-body"></div>
+      <div class="modal-foot" id="excel-modal-foot"></div>
+    </div>
+  </div>
+  <input
+    type="file"
+    id="excel-file-input"
+    accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+    style="display:none;"
+  />
+
+  <!-- Excel Category Not Found Error Popup -->
+  <div class="modal-backdrop" id="excel-cat-alert-modal" style="z-index: 75;">
+    <div class="modal" style="max-width: 520px;">
+      <div class="modal-head">
+        <h3>Category Validation Errors</h3>
+        <button class="modal-close" id="excel-cat-alert-close" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:13px;color:var(--text-med);margin-bottom:12px;">
+          The following product categories were not found in your existing Categories table:
+        </p>
+        <div class="portal-xl-cat-list" id="excel-cat-alert-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" id="excel-cat-alert-ok">Review Preview Table</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/product-form.js"></script>
+  <script src="js/products.js"></script>
+  <script src="js/product-excel.js"></script>
+</body>
+</html>

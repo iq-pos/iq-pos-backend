@@ -1,0 +1,54 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign in · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="login-brand">
+      <div class="brand-mark">IQ</div>
+      <h1>Admin Panel</h1>
+      <p>Sign in with your POS administrator account</p>
+    </div>
+
+    <div class="alert alert-error" id="alert"></div>
+
+    <form id="login-form" novalidate>
+      <div class="field">
+        <label for="identifier">Email or username</label>
+        <input
+          type="text"
+          id="identifier"
+          name="identifier"
+          placeholder="admin@business.com"
+          autocomplete="username"
+          autofocus
+          required
+        />
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          type="password"
+          id="password"
+          name="password"
+          placeholder="Enter your password"
+          autocomplete="current-password"
+          required
+        />
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block" id="submit-btn">
+        Sign in
+      </button>
+    </form>
+  </main>
+
+  <script src="js/api.js"></script>
+  <script src="js/login.js"></script>
+</body>
+</html>

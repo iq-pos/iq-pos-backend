@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modifier Set · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Modifier Set</h2>
+          <p>Group modifiers, configure Min/Max limits, and link sets across multiple products.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Modifier Set</span>
+        </button>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Sets</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Active Sets</div>
+          <div class="value" id="stat-active">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Inactive Sets</div>
+          <div class="value" id="stat-inactive">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>All Modifier Sets</h3>
+          <div class="portal-toolbar">
+            <select id="status-filter" class="portal-filter-select">
+              <option value="">All Statuses</option>
+              <option value="Active">Active Only</option>
+              <option value="Inactive">Inactive Only</option>
+            </select>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search by Modifier Set name, product, or modifier…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Modifier Set -->
+  <div class="modal-backdrop" id="modifier-set-modal">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="modal-title">Add Modifier Set</h3>
+          <p style="font-size:12px;color:var(--text-med);margin-top:2px;">Configure selection rules, modifiers, and assigned products.</p>
+        </div>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="modifier-set-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+          <div id="set-edit-loc-banner" style="display:none;"></div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="set_name">Modifier Set Name *</label>
+              <input type="text" id="set_name" placeholder="e.g., Pizza Toppings, Burger Options" maxlength="150" required />
+            </div>
+            <div class="field">
+              <label for="set_status">Status</label>
+              <select id="set_status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field" id="set-update-master-wrap" style="display:none;margin-top:-2px;margin-bottom:8px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+              <input type="checkbox" id="set_update_master" style="width:15px;height:15px;accent-color:#2563eb;" />
+              <span>Also update shared Set Name, Products &amp; Modifiers across all locations</span>
+            </label>
+          </div>
+
+          <div class="mod-limits-grid">
+            <div class="field" style="margin-bottom:6px;">
+              <label for="set_min">Minimum Selection *</label>
+              <input type="number" id="set_min" min="0" step="1" value="0" required />
+            </div>
+            <div class="field" style="margin-bottom:6px;">
+              <label for="set_max">Maximum Selection *</label>
+              <input type="number" id="set_max" min="1" step="1" value="1" required />
+            </div>
+          </div>
+          <div class="mod-hint-box">
+            Set <strong>Min = 0</strong> for optional selection or <strong>Min &ge; 1</strong> for required selection.
+            Limits control the total selected modifier quantity across this set (the same modifier can be selected multiple times up to Max).
+          </div>
+
+          <!-- Product Selection (on-demand search; never loads all products by default) -->
+          <div class="mod-selector-box">
+            <div class="mod-selector-head">
+              <div>
+                <strong style="font-size:13.5px;" id="selected-products-heading">Assign Products (0 selected)</strong>
+                <div style="font-size:11.5px;color:#64748b;">
+                  Search products to assign them to this Modifier Set on POS.
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn-link edit" id="btn-select-filtered-products" style="display:none;">Select Filtered</button>
+                <button type="button" class="btn-link danger" id="btn-clear-products" style="display:none;">Clear All</button>
+              </div>
+            </div>
+            <div class="mod-chip-list" id="selected-product-chips" style="max-width:100%;margin-bottom:8px;"></div>
+            <div class="field mod-picker-search-wrap" style="margin-bottom:0;">
+              <span class="mod-picker-search-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </span>
+              <input type="text" id="product-picker-search" placeholder="Search products by name, category, or SKU…" />
+              <button type="button" class="mod-picker-search-clear" id="btn-clear-product-search" title="Clear product search" aria-label="Clear product search">&times;</button>
+            </div>
+            <div class="mod-selector-list" id="product-picker-list"></div>
+          </div>
+
+          <!-- Modifier Selection (on-demand search; never loads all modifiers by default) -->
+          <div class="mod-selector-box" style="margin-bottom:0;">
+            <div class="mod-selector-head">
+              <div>
+                <strong style="font-size:13.5px;" id="selected-modifiers-heading">Select Modifiers * (0 selected)</strong>
+                <div style="font-size:11.5px;color:#64748b;">
+                  Search and pick individual modifiers with their additional prices for this set.
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn-link edit" id="btn-select-filtered-modifiers" style="display:none;">Select Filtered</button>
+                <button type="button" class="btn-link danger" id="btn-clear-modifiers" style="display:none;">Clear All</button>
+              </div>
+            </div>
+            <div class="mod-chip-list" id="selected-modifier-chips" style="max-width:100%;margin-bottom:8px;"></div>
+            <div class="field mod-picker-search-wrap" style="margin-bottom:0;">
+              <span class="mod-picker-search-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </span>
+              <input type="text" id="modifier-picker-search" placeholder="Search modifiers by name…" />
+              <button type="button" class="mod-picker-search-clear" id="btn-clear-modifier-search" title="Clear modifier search" aria-label="Clear modifier search">&times;</button>
+            </div>
+            <div class="mod-selector-list" id="modifier-picker-list"></div>
+          </div>
+
+          <div id="modifier-set-location-picker" style="margin-top:14px;"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Create Modifier Set</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/modifier-sets.js"></script>
+</body>
+</html>

@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Details · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    /* ── Details Grid & Profile Card ─────────────────────── */
+    .biz-details-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 18px;
+      padding: 24px;
+    }
+    .biz-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .biz-field-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-med);
+    }
+    .biz-field-value {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ── Module Config Table & Controls ──────────────────── */
+    .module-table-wrapper {
+      padding: 0;
+      overflow-x: auto;
+    }
+    .module-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+    .module-table th {
+      padding: 14px 20px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-med);
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .module-table td {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: middle;
+      font-size: 13.5px;
+    }
+    .module-table tr:last-child td {
+      border-bottom: none;
+    }
+    .module-table tr:hover {
+      background: #fbfcfd;
+    }
+    .module-name-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .module-title {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .module-desc {
+      font-size: 12px;
+      color: var(--text-med);
+      line-height: 1.4;
+    }
+
+    /* ── Switch & Badges ─────────────────────────────────── */
+    .module-switch-wrapper {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 48px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: #cbd5e1;
+      transition: .25s;
+      border-radius: 26px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: .25s;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+    input:checked + .slider {
+      background-color: var(--green);
+    }
+    input:checked + .slider:before {
+      transform: translateX(22px);
+    }
+    input:disabled + .slider {
+      opacity: 0.55;
+      cursor: not-allowed;
+      background-color: #e2e8f0;
+    }
+    input:disabled:checked + .slider {
+      background-color: #94d892;
+      opacity: 0.85;
+      cursor: not-allowed;
+    }
+
+    .badge-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+    }
+    .badge-status.active {
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+    }
+    .badge-status.inactive {
+      background: #f1f5f9;
+      color: #64748b;
+      border: 1px solid #e2e8f0;
+    }
+    .badge-status.locked {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .badge-status.disabled {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+
+    .badge-biz-id {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-family: monospace;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+    }
+
+    .save-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 24px;
+      background: #fafbfc;
+      border-top: 1px solid var(--border);
+      border-radius: 0 0 var(--radius) var(--radius);
+    }
+    .save-hint {
+      font-size: 12.5px;
+      color: var(--text-med);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <!-- Page header -->
+      <div class="page-head">
+        <div>
+          <h2>Business Details</h2>
+          <p>View business profile information and configure active POS modules.</p>
+        </div>
+      </div>
+
+      <!-- Business Profile Card -->
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-head">
+          <div>
+            <h3>Business Information</h3>
+            <p style="font-size: 12.5px; color: var(--text-med); margin-top: 2px;">
+              Registered company profile and contact details.
+            </p>
+          </div>
+        </div>
+        <div class="biz-details-grid">
+          <div class="biz-field">
+            <span class="biz-field-label">Business ID</span>
+            <span class="biz-field-value">
+              <span class="badge-biz-id" id="biz-id">—</span>
+            </span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Company Name</span>
+            <span class="biz-field-value" id="biz-name">—</span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Owner / Username</span>
+            <span class="biz-field-value" id="biz-owner">—</span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Email Address</span>
+            <span class="biz-field-value" id="biz-email">—</span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Phone Number</span>
+            <span class="biz-field-value" id="biz-phone">—</span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Business Type</span>
+            <span class="biz-field-value" id="biz-industry">—</span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Account Status</span>
+            <span class="biz-field-value">
+              <span class="badge-status active" id="biz-status">Active</span>
+            </span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">Registration Date</span>
+            <span class="biz-field-value" id="biz-created">—</span>
+          </div>
+          <div class="biz-field">
+            <span class="biz-field-label">License Expiration Date</span>
+            <span class="biz-field-value" id="biz-expiration" style="font-weight: 600; color: #f59e0b;">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Module Configuration Card -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Module Configuration</h3>
+            <p style="font-size: 12.5px; color: var(--text-med); margin-top: 2px;">
+              Enable or disable POS modules for your business. Only modules permitted by Super Admin can be activated. Quick Sale is always active.
+            </p>
+          </div>
+        </div>
+
+        <div class="module-table-wrapper">
+          <table class="module-table">
+            <thead>
+              <tr>
+                <th style="width: 42%;">Module</th>
+                <th style="width: 23%;">Super Admin Permission</th>
+                <th style="width: 18%;">Status</th>
+                <th style="width: 17%; text-align: right;">Activation</th>
+              </tr>
+            </thead>
+            <tbody id="module-tbody">
+              <!-- Rendered dynamically by business-details.js -->
+              <tr>
+                <td colspan="4" style="text-align: center; padding: 36px; color: var(--text-med);">
+                  Loading module configuration…
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="save-bar">
+          <span class="save-hint" id="save-hint">
+            Changes will take effect across all terminals linked to this business upon next sync.
+          </span>
+          <button class="btn btn-primary" id="save-modules-btn" style="min-width: 160px;">
+            Save Configuration
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/business-details.js"></script>
+</body>
+</html>

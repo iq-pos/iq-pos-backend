@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tables & QR Codes · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    .modal-backdrop.show,
+    .modal-backdrop.active {
+      display: flex !important;
+    }
+    .qr-card-preview {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px;
+      background: #ffffff;
+      border: 2px dashed #d1d5db;
+      border-radius: 16px;
+      text-align: center;
+      margin: 16px 0;
+    }
+    .qr-card-preview img {
+      width: 220px;
+      height: 220px;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+      background: white;
+      padding: 8px;
+    }
+    .qr-url-box {
+      width: 100%;
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .qr-url-box input {
+      font-family: monospace;
+      font-size: 12px;
+      background: #f3f4f6;
+    }
+    .floor-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .floor-tab {
+      padding: 6px 14px;
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-med);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      transition: all .15s;
+    }
+    .floor-tab:hover {
+      border-color: var(--green);
+      color: var(--green-dark);
+    }
+    .floor-tab.active {
+      background: var(--green);
+      color: white;
+      border-color: var(--green);
+    }
+    .modal-floor-plan {
+      max-width: 95vw !important;
+      width: 95vw !important;
+      height: 90vh !important;
+      max-height: 90vh !important;
+      display: flex;
+      flex-direction: column;
+    }
+    .fp-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 18px;
+      background: #f9fafb;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .fp-tool-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .fp-tool-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-med);
+    }
+    .fp-tool-separator {
+      width: 1px;
+      height: 24px;
+      background: var(--border);
+    }
+    .fp-icon-btn {
+      padding: 4px 8px;
+      font-size: 12px;
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--text);
+      transition: all 0.15s;
+    }
+    .fp-icon-btn:hover {
+      border-color: var(--green);
+      color: var(--green-dark);
+      background: var(--green-light);
+    }
+    .fp-viewport {
+      flex: 1;
+      overflow: auto;
+      background: #e5e7eb;
+      position: relative;
+      padding: 24px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+    }
+    .fp-canvas {
+      position: relative;
+      width: 1200px;
+      height: 800px;
+      background-color: #ffffff;
+      background-image: 
+        linear-gradient(to right, rgba(0, 0, 0, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+      background-size: 20px 20px;
+      border: 2px solid #cbd5e1;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+      user-select: none;
+    }
+    .fp-table {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #ffffff;
+      border: 2px solid #94a3b8;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.08);
+      cursor: move;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      text-align: center;
+      padding: 6px;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .fp-table.shape-Square {
+      border-radius: 12px;
+    }
+    .fp-table.shape-Rectangle {
+      border-radius: 12px;
+    }
+    .fp-table.shape-Circle {
+      border-radius: 50%;
+    }
+    .fp-table:hover {
+      border-color: var(--green);
+      box-shadow: 0 4px 12px rgba(61, 184, 58, 0.2);
+    }
+    .fp-table.selected {
+      border-color: var(--green) !important;
+      border-width: 2.5px;
+      box-shadow: 0 0 0 3px rgba(61, 184, 58, 0.25), 0 6px 16px rgba(0,0,0,0.12) !important;
+      z-index: 10;
+    }
+    .fp-table-name {
+      font-weight: 700;
+      font-size: 13px;
+      color: #1e293b;
+      line-height: 1.2;
+      pointer-events: none;
+    }
+    .fp-table-status {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 10px;
+      margin-top: 4px;
+      pointer-events: none;
+    }
+    .fp-table-status.status-Available {
+      background: #dcfce7;
+      color: #15803d;
+    }
+    .fp-table-status.status-Reserved {
+      background: #f1f5f9;
+      color: #475569;
+    }
+    .fp-table-status.status-Occupied {
+      background: #ffedd5;
+      color: #c2410c;
+    }
+    .fp-resize-handle {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 14px;
+      height: 14px;
+      background: var(--green);
+      border-top-left-radius: 4px;
+      cursor: se-resize;
+      display: none;
+    }
+    .fp-table.selected .fp-resize-handle {
+      display: block;
+    }
+    .fp-foot {
+      padding: 10px 18px;
+      background: #f9fafb;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #printable-qr-placard, #printable-qr-placard * {
+        visibility: visible;
+      }
+      #printable-qr-placard {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        display: flex !important;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px;
+        background: white;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Tables & QR Codes</h2>
+          <p>Manage dine-in restaurant tables and generate Smart Ordering QR codes.</p>
+        </div>
+        <button class="btn btn-primary" id="add-table-btn">
+          <span>+</span><span>Create Table</span>
+        </button>
+      </div>
+
+      <!-- Stat row -->
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Tables</div>
+          <div class="value" id="stat-tables-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Available</div>
+          <div class="value" id="stat-tables-available">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Reserved</div>
+          <div class="value" id="stat-tables-reserved">—</div>
+        </div>
+      </div>
+
+      <!-- Tables Table Card -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Floor & Table List</h3>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <button class="btn btn-secondary btn-sm" id="add-floor-btn" style="display: flex; align-items: center; gap: 6px;">
+              <span>+</span><span>Add Floor</span>
+            </button>
+            <button class="btn btn-secondary btn-sm" id="open-floor-plan-btn" style="display: flex; align-items: center; gap: 6px;">
+              <span>📐</span><span>Floor Plan Editor</span>
+            </button>
+            <div class="search-box">
+              <input type="text" id="search-tables" placeholder="Search table name or floor…" />
+            </div>
+          </div>
+        </div>
+        <div style="padding: 16px 20px 0 20px;">
+          <div class="floor-tabs" id="floor-tabs">
+            <button class="floor-tab active" data-floor="all">All Floors</button>
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Create / Edit Table Modal -->
+  <div class="modal-backdrop" id="table-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-title">Create Table</h3>
+        <button type="button" class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="table-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+
+          <div id="table-location-picker"></div>
+
+          <div class="field">
+            <label for="table-floor">Floor</label>
+            <select id="table-floor" required>
+              <option value="" disabled selected>Select Floor</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="table-name">Table Name</label>
+            <input type="text" id="table-name" placeholder="Table 1" required />
+            <span class="hint">The unique Table ID from MySQL will be embedded directly into the QR code.</span>
+          </div>
+
+          <div class="field">
+            <label for="table-pax">Pax Count</label>
+            <input type="number" id="table-pax" min="0" step="1" placeholder="e.g. 4" />
+            <span class="hint">Allowed number of seats/persons. Numeric values only.</span>
+          </div>
+
+          <div class="field">
+            <label for="table-shape">Table Shape</label>
+            <select id="table-shape">
+              <option value="Square" selected>Square (Default)</option>
+              <option value="Rectangle">Rectangle</option>
+              <option value="Circle">Circle</option>
+            </select>
+            <span class="hint">Visual appearance of table on the Floor Plan.</span>
+          </div>
+
+          <div class="field" id="table-status-field">
+            <label for="table-status">Initial Status</label>
+            <select id="table-status">
+              <option value="Available">Available</option>
+              <option value="Reserved">Reserved</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Create</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Floor Modal -->
+  <div class="modal-backdrop" id="floor-modal">
+    <div class="modal" style="max-width:440px;">
+      <div class="modal-head">
+        <h3>Add Floor</h3>
+        <button type="button" class="modal-close" id="floor-modal-close">&times;</button>
+      </div>
+      <form id="floor-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="floor-modal-alert"></div>
+          <div id="floor-location-picker"></div>
+          <div class="field">
+            <label for="floor-name-input">Floor Name *</label>
+            <input type="text" id="floor-name-input" placeholder="e.g. Ground Floor, Rooftop Patio" maxlength="100" required />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="floor-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="floor-modal-save">Create Floor</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Floor Plan Editor Modal -->
+  <div class="modal-backdrop" id="floor-plan-modal">
+    <div class="modal modal-floor-plan">
+      <div class="modal-head">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <h3 id="fp-modal-title">📐 Floor Plan Editor</h3>
+          <select id="fp-floor-select" style="padding: 5px 12px; font-size: 13px; font-weight: 600; border-radius: 6px; border: 1px solid var(--border); background: white;">
+          </select>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="fp-save-btn">💾 Save Floor Plan</button>
+          <button type="button" class="modal-close" id="fp-modal-close">&times;</button>
+        </div>
+      </div>
+
+      <!-- Floor Plan Toolbar -->
+      <div class="fp-toolbar">
+        <div class="fp-tool-group">
+          <span class="fp-tool-label">Layout:</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="fp-auto-arrange" title="Auto-arrange all tables neatly in a grid">Auto Arrange</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="fp-snap-toggle" title="Snap to grid toggle">Grid Snap: <strong id="fp-snap-status">ON</strong></button>
+        </div>
+
+        <div class="fp-tool-separator"></div>
+
+        <div class="fp-tool-group">
+          <span class="fp-tool-label">Align:</span>
+          <button type="button" class="fp-icon-btn" id="fp-align-left" title="Align Left">⫷ Left</button>
+          <button type="button" class="fp-icon-btn" id="fp-align-center" title="Align Center Horizontally">⫸⫷ Center</button>
+          <button type="button" class="fp-icon-btn" id="fp-align-right" title="Align Right">Right ⫸</button>
+          <button type="button" class="fp-icon-btn" id="fp-align-top" title="Align Top">⤒ Top</button>
+          <button type="button" class="fp-icon-btn" id="fp-align-middle" title="Align Middle Vertically">⤓ Middle</button>
+          <button type="button" class="fp-icon-btn" id="fp-align-bottom" title="Align Bottom">⤓ Bottom</button>
+        </div>
+
+        <div class="fp-tool-separator"></div>
+
+        <div class="fp-tool-group" id="fp-selected-inspector" style="opacity: 0.5; pointer-events: none;">
+          <span class="fp-tool-label">Table: <strong id="fp-selected-name">—</strong></span>
+          <label style="font-size: 12px; margin-left: 6px; font-weight: 500;">Shape:</label>
+          <select id="fp-selected-shape" style="padding: 2px 6px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border);">
+            <option value="Square">Square</option>
+            <option value="Rectangle">Rectangle</option>
+            <option value="Circle">Circle</option>
+          </select>
+          <label style="font-size: 12px; margin-left: 6px; font-weight: 500;">W:</label>
+          <input type="number" id="fp-selected-w" min="50" max="400" step="10" style="width: 55px; padding: 2px 4px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border);" />
+          <label style="font-size: 12px; margin-left: 4px; font-weight: 500;">H:</label>
+          <input type="number" id="fp-selected-h" min="50" max="400" step="10" style="width: 55px; padding: 2px 4px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border);" />
+          <label style="font-size: 12px; margin-left: 4px; font-weight: 500;">X:</label>
+          <input type="number" id="fp-selected-x" min="0" max="1200" step="10" style="width: 55px; padding: 2px 4px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border);" />
+          <label style="font-size: 12px; margin-left: 4px; font-weight: 500;">Y:</label>
+          <input type="number" id="fp-selected-y" min="0" max="800" step="10" style="width: 55px; padding: 2px 4px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border);" />
+        </div>
+      </div>
+
+      <!-- Canvas Viewport -->
+      <div class="fp-viewport" id="fp-viewport">
+        <div class="fp-canvas" id="fp-canvas">
+          <!-- Table shapes rendered dynamically -->
+        </div>
+      </div>
+
+      <div class="fp-foot">
+        <div style="font-size: 12px; color: var(--text-med); display: flex; align-items: center; gap: 16px;">
+          <span>💡 Click a table to select · Drag to reposition · Drag bottom-right handle to resize</span>
+          <span id="fp-stats-count" style="font-weight: 600;">0 tables</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="fp-close-btn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR Code View & Print Modal -->
+  <div class="modal-backdrop" id="qr-modal">
+    <div class="modal" style="max-width: 480px;">
+      <div class="modal-head">
+        <h3 id="qr-modal-title">Table QR Code</h3>
+        <button type="button" class="modal-close" id="qr-modal-close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="qr-card-preview" id="printable-qr-placard">
+          <div style="font-size: 13px; font-weight: 700; color: var(--green); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px;">
+            IQ Smart Ordering
+          </div>
+          <h2 id="qr-table-heading" style="font-size: 22px; font-weight: 800; color: #111827; margin-bottom: 2px;">
+            Table 1
+          </h2>
+          <div id="qr-table-subheading" style="font-size: 12px; color: #6b7280; margin-bottom: 16px;">
+            Ground Floor · Unique ID: #1
+          </div>
+
+          <img id="qr-image-tag" src="" alt="Table QR Code" />
+
+          <div style="margin-top: 14px; font-weight: 600; font-size: 13px; color: #374151;">
+            Scan to View Menu & Order
+          </div>
+        </div>
+
+        <div class="qr-url-box">
+          <input type="text" id="qr-url-input" readonly />
+          <button type="button" class="btn btn-secondary btn-sm" id="qr-copy-btn">Copy</button>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="qr-download-btn">Download PNG</button>
+        <button type="button" class="btn btn-primary" id="qr-print-btn">Print Placard</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/tables.js"></script>
+</body>
+</html>

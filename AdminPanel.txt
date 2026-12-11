@@ -1,0 +1,37 @@
+Google Console — Complete Gmail OAuth Setup 
+
+Portal Pages 
+
+portal/login.html → Used for User Login.  
+
+portal/terminals.html → Used for Adding and Managing Terminals.  
+
+ 
+
+Super Admin Registration 
+
+For Super Admin Registration, use the following number as the Unique Key: 
+
+9025420000 
+
+ 
+
+Email Report Sending — Gmail Connection 
+
+For Email Report Sending, follow this process: 
+
+In the Google Cloud Console, go to Google Auth Platform → Audience.  
+
+Under Test Users, click Add User.  
+
+Add the Gmail account that will be used to authorize the application.  
+
+When the Connect Email button is clicked in the Admin Panel, the Google Gmail account selection popup will be displayed.  
+
+Select the same Gmail account that was added under Audience → Test Users.  
+
+Complete the Google authorization and allow the “Send email on your behalf” permission.  
+
+After successful authorization, the Gmail account will be connected for Email Report Sending. 
+
+ 

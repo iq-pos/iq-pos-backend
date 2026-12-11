@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terminal Management · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Terminal Management</h2>
+          <p>One Primary terminal handles printing and live orders; Sub terminals create them.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Terminal</span>
+        </button>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Active</div>
+          <div class="value" id="stat-active">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Primary</div>
+          <div class="value" id="stat-primary">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Sub Terminals</div>
+          <div class="value" id="stat-sub">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>All Terminals</h3>
+          <div class="search-box">
+            <input type="text" id="search" placeholder="Search name or code…" />
+          </div>
+        </div>
+        <div id="table-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit terminal -->
+  <div class="modal-backdrop" id="terminal-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-title">Add Terminal</h3>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="terminal-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+
+          <div id="terminal-location-picker"></div>
+
+          <div class="field">
+            <label for="terminal_name">Terminal name</label>
+            <input type="text" id="terminal_name" placeholder="Front Counter" maxlength="100" required />
+          </div>
+
+          <div class="field">
+            <label for="terminal_code">Terminal code</label>
+            <input type="text" id="terminal_code" placeholder="POS-01" maxlength="50" required />
+            <span class="hint">Saved in uppercase. Must be unique within your business.</span>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="terminal_type">Terminal type</label>
+              <select id="terminal_type">
+                <option value="Sub">Sub Terminal</option>
+                <option value="Primary">Primary Terminal</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="terminal_status">Status</label>
+              <select id="terminal_status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <span class="hint" id="type-hint"></span>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Save Terminal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/terminals.js"></script>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Add Modifier · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Add Modifier</h2>
+          <p>Manage reusable add-ons independently and assign them to Modifier Sets.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Modifier</span>
+        </button>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Modifiers</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Active</div>
+          <div class="value" id="stat-active">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Inactive</div>
+          <div class="value" id="stat-inactive">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>All Modifiers</h3>
+          <div class="portal-toolbar">
+            <select id="status-filter" class="portal-filter-select">
+              <option value="">All Statuses</option>
+              <option value="Active">Active Only</option>
+              <option value="Inactive">Inactive Only</option>
+            </select>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search modifiers by name…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Modifier -->
+  <div class="modal-backdrop" id="modifier-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <h3 id="modal-title">Add Modifier</h3>
+          <p style="font-size:12px;color:var(--text-med);margin-top:2px;">Modifiers can be reused across multiple Modifier Sets.</p>
+        </div>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="modifier-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+          <div id="mod-edit-loc-banner" style="display:none;"></div>
+
+          <div class="field">
+            <label for="mod_name">Modifier Name *</label>
+            <input type="text" id="mod_name" placeholder="e.g., Extra Cheese" maxlength="150" required />
+          </div>
+
+          <div class="field">
+            <label for="mod_price">Modifier Price *</label>
+            <input type="number" id="mod_price" step="0.01" min="0" placeholder="0.00" value="0.00" required />
+          </div>
+
+          <div class="field">
+            <label for="mod_status">Status</label>
+            <select id="mod_status">
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+
+          <div class="field" id="mod-update-master-wrap" style="display:none;margin-top:-4px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+              <input type="checkbox" id="mod_update_master" style="width:15px;height:15px;accent-color:#2563eb;" />
+              <span>Also update Modifier Name across all locations</span>
+            </label>
+          </div>
+
+          <div id="modifier-location-picker"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Create Modifier</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/modifiers.js"></script>
+</body>
+</html>

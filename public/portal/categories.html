@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Category Management · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Category Management</h2>
+          <p>The categories products are filed under. Changes appear in the POS immediately.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Category</span>
+        </button>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Active</div>
+          <div class="value" id="stat-active">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Inactive</div>
+          <div class="value" id="stat-inactive">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>All Categories</h3>
+          <div class="search-box">
+            <input type="text" id="search" placeholder="Search name or description…" />
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit category -->
+  <div class="modal-backdrop" id="category-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-title">Add Category</h3>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="category-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+          <div id="cat-edit-loc-banner" style="display:none;"></div>
+
+          <div class="field">
+            <label for="cat_name">Category name</label>
+            <input type="text" id="cat_name" placeholder="Beverages" maxlength="150" required />
+            <span class="hint">Must be unique. The POS shows this name on the category tabs.</span>
+          </div>
+
+          <div class="field">
+            <label for="cat_description">Description</label>
+            <input type="text" id="cat_description" placeholder="Hot and cold drinks" maxlength="255" />
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="cat_status">Status</label>
+              <select id="cat_status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+              <span class="hint">Inactive categories stay on record but are not offered when ringing an order.</span>
+            </div>
+            <div class="field">
+              <label for="cat_display_order">Display Order</label>
+              <input type="number" id="cat_display_order" min="0" step="1" value="0" />
+              <span class="hint">Lower numbers appear first for this location.</span>
+            </div>
+          </div>
+
+          <div class="field" id="cat-update-master-wrap" style="display:none;margin-top:-4px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+              <input type="checkbox" id="cat_update_master" style="width:15px;height:15px;accent-color:#2563eb;" />
+              <span>Also update shared Name &amp; Description across all locations</span>
+            </label>
+          </div>
+
+          <div id="category-location-picker"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Save Category</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/product-form.js"></script>
+  <script src="js/categories.js"></script>
+</body>
+</html>

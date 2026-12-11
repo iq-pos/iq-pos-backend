@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sales Management · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Sales Management</h2>
+          <p>Review real-time sales transactions, filter orders by date or status, view detailed receipts, and manage records.</p>
+        </div>
+      </div>
+
+      <!-- 1. Four Summary Cards (matches POS Sales History) -->
+      <div class="stat-row" id="stats-container">
+        <div class="stat stat-card-clickable active" id="card-all" data-status="All">
+          <div class="stat-inner">
+            <div class="stat-icon-wrap" style="background:#eef2ff; color:#4f46e5;">📋</div>
+            <div>
+              <div class="stat-lbl">All Orders</div>
+              <div class="stat-val" id="stat-count-all">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stat stat-card-clickable" id="card-completed" data-status="Completed">
+          <div class="stat-inner">
+            <div class="stat-icon-wrap" style="background:#ecfdf5; color:#10b981;">✓</div>
+            <div>
+              <div class="stat-lbl">Completed</div>
+              <div class="stat-val" id="stat-count-completed" style="color:#10b981;">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stat stat-card-clickable" id="card-pending" data-status="Pending">
+          <div class="stat-inner">
+            <div class="stat-icon-wrap" style="background:#eff6ff; color:#3b82f6;">⏳</div>
+            <div>
+              <div class="stat-lbl">Pending</div>
+              <div class="stat-val" id="stat-count-pending" style="color:#3b82f6;">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stat stat-card-clickable" id="card-canceled" data-status="Canceled">
+          <div class="stat-inner">
+            <div class="stat-icon-wrap" style="background:#fef2f2; color:#ef4444;">✕</div>
+            <div>
+              <div class="stat-lbl">Canceled</div>
+              <div class="stat-val" id="stat-count-canceled" style="color:#ef4444;">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Filter Box -->
+      <div class="sales-filter-card">
+        <div class="sales-filter-title">
+          <span>🔍</span>
+          <span>Filter by Date &amp; Status</span>
+        </div>
+        <div class="sales-filter-row">
+          <div class="sales-filter-group">
+            <label for="filter-status">Status</label>
+            <select id="filter-status">
+              <option value="All">All Statuses</option>
+              <option value="Completed">Completed</option>
+              <option value="Pending">Pending</option>
+              <option value="Canceled">Canceled</option>
+            </select>
+          </div>
+
+          <div class="sales-filter-group">
+            <label for="filter-start-date">Start Date</label>
+            <input type="date" id="filter-start-date" />
+          </div>
+
+          <div class="sales-filter-group">
+            <label for="filter-end-date">End Date</label>
+            <input type="date" id="filter-end-date" />
+          </div>
+
+          <div class="sales-filter-actions">
+            <button type="button" class="btn btn-primary" id="btn-apply-filter">Apply Filter</button>
+            <button type="button" class="btn btn-secondary" id="btn-clear-filter">Clear Filter</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Sales Data Table -->
+      <div class="card">
+        <div class="card-head">
+          <h3 id="table-title">Sales History</h3>
+          <span id="table-summary-tag" class="hint">Loading sales…</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 140px;">Order ID</th>
+                <th style="width: 160px;">Date &amp; Time</th>
+                <th>Table / Customer</th>
+                <th style="width: 110px;">Type</th>
+                <th>Coupon / Discount</th>
+                <th style="width: 170px;">Status</th>
+                <th style="width: 130px; text-align: right;">Total Amount</th>
+                <th style="width: 140px; text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sales-table-body">
+              <tr>
+                <td colspan="8" class="state">
+                  <span class="emoji">⏳</span>
+                  <p>Loading sales records…</p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="pagination-host" style="padding: 12px 16px; border-top: 1px solid var(--border);"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 4. Right-Side Slide-Over Drawer for View Action -->
+  <div class="drawer-backdrop" id="sale-drawer-backdrop">
+    <div class="drawer-panel" id="sale-drawer-panel">
+      <div class="drawer-head">
+        <div class="drawer-title-wrap">
+          <div class="drawer-icon">🧾</div>
+          <div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div class="drawer-title" id="drawer-order-num">Order Details</div>
+              <button type="button" class="btn-drawer-refund-btn" id="btn-drawer-refund" style="display: none;" title="Refund Order">
+                <span>↩️</span> Refund
+              </button>
+            </div>
+            <div class="drawer-subtitle" id="drawer-created-at">—</div>
+          </div>
+        </div>
+        <button type="button" class="drawer-close" id="btn-close-drawer" title="Close Panel">&times;</button>
+      </div>
+
+      <div class="drawer-body" id="drawer-body">
+        <!-- Rendered dynamically by sales.js -->
+        <div class="state">
+          <span class="emoji">⏳</span>
+          <p>Loading sale details…</p>
+        </div>
+      </div>
+
+      <div class="drawer-foot" id="drawer-foot">
+        <button type="button" class="btn btn-secondary" id="btn-drawer-close">Close</button>
+        <button type="button" class="btn btn-danger" id="btn-drawer-delete">Delete Sale</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Refund Modal (Mirrors POS Frontend Refund Flow) -->
+  <div class="modal-backdrop refund-modal-backdrop" id="refund-modal-backdrop">
+    <div class="modal modal-wide modal-refund" id="refund-modal-panel">
+      <div class="modal-head">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div class="refund-head-icon">↩️</div>
+          <div>
+            <h3 id="refund-modal-title" style="margin: 0; font-size: 16px; font-weight: 800; color: var(--text);">Process Refund</h3>
+            <p id="refund-modal-subtitle" style="margin: 2px 0 0; font-size: 12px; color: var(--text-med); font-weight: 500;">Original: ₹0.00 · Already Refunded: ₹0.00 · Remaining: ₹0.00</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close" id="btn-close-refund-modal" title="Close">&times;</button>
+      </div>
+
+      <div class="modal-body refund-modal-body">
+        <!-- 1. Mode Switcher -->
+        <div class="refund-mode-group">
+          <button type="button" class="refund-mode-btn active" id="btn-mode-partial" data-mode="Partial">
+            <span class="mode-icon">🎛️</span>
+            <div class="mode-texts">
+              <span class="mode-title">Partial Refund</span>
+              <span class="mode-desc">Select specific products or quantities</span>
+            </div>
+          </button>
+          <button type="button" class="refund-mode-btn" id="btn-mode-full" data-mode="Full">
+            <span class="mode-icon">☑️</span>
+            <div class="mode-texts">
+              <span class="mode-title">Full Refund</span>
+              <span class="mode-desc">Refund all remaining products</span>
+            </div>
+          </button>
+        </div>
+
+        <!-- 2. Items Table -->
+        <div class="refund-section-label">SELECT ITEMS TO REFUND</div>
+        <div class="refund-table-wrap">
+          <table class="refund-table">
+            <thead>
+              <tr>
+                <th style="width: 38%;">ITEM NAME</th>
+                <th style="width: 16%; text-align: right;">UNIT PRICE</th>
+                <th style="width: 13%; text-align: center;">ORIG / PREV</th>
+                <th style="width: 13%; text-align: center;">AVAILABLE</th>
+                <th style="width: 20%; text-align: center;">REFUND QTY</th>
+              </tr>
+            </thead>
+            <tbody id="refund-items-tbody">
+              <!-- Dynamically rendered -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 3. Reason & Payment Section -->
+        <div class="refund-form-row">
+          <div class="refund-form-group">
+            <label for="refund-reason-select">REFUND REASON <span style="color:var(--red);">*</span></label>
+            <select id="refund-reason-select" class="form-control">
+              <option value="Customer Dissatisfaction / Food Quality Issue">Customer Dissatisfaction / Food Quality Issue</option>
+              <option value="Damaged / Spoiled Item">Damaged / Spoiled Item</option>
+              <option value="Wrong Item Served">Wrong Item Served</option>
+              <option value="Billing / Cashier Error">Billing / Cashier Error</option>
+              <option value="Order Cancelled Post-Payment">Order Cancelled Post-Payment</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div class="refund-form-group">
+            <label for="refund-payment-method-select">RETURN METHOD <span style="color:var(--red);">*</span></label>
+            <select id="refund-payment-method-select" class="form-control">
+              <option value="">Loading payment methods…</option>
+            </select>
+            <div id="refund-auto-method-box" style="display:none;"></div>
+          </div>
+        </div>
+
+        <!-- Staff Notes -->
+        <div class="refund-form-group" style="margin-top: 12px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
+            <label for="refund-notes-input" style="margin: 0;">STAFF NOTES / REMARKS</label>
+            <span class="notes-badge badge-opt" id="refund-notes-badge">OPTIONAL</span>
+          </div>
+          <textarea id="refund-notes-input" rows="2" class="form-control" placeholder="e.g. Customer reported item was overcooked..."></textarea>
+        </div>
+
+        <!-- Restock Checkbox -->
+        <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
+          <input type="checkbox" id="refund-restock-check" checked style="width: 16px; height: 16px; cursor: pointer; accent-color: #10b981;" />
+          <label for="refund-restock-check" style="margin: 0; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer;">
+            Restock refunded items to inventory
+          </label>
+        </div>
+
+        <!-- 4. Live Calculation Breakdown Card -->
+        <div class="refund-summary-card" id="refund-summary-card" style="margin-top: 16px;">
+          <!-- Dynamically rendered -->
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="btn-cancel-refund">Cancel</button>
+        <button type="button" class="btn btn-warning" id="btn-submit-refund" disabled style="font-weight: 700; background: #f59e0b; border-color: #f59e0b; color: #fff;">
+          Process Refund (₹0.00)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Confirm Refund Modal -->
+  <div class="modal-backdrop confirm-refund-backdrop" id="confirm-refund-backdrop">
+    <div class="modal modal-confirm-refund" id="confirm-refund-panel">
+      <div class="modal-head">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div class="confirm-head-icon">↩️</div>
+          <div>
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--text);">Confirm Refund</h3>
+            <p id="confirm-refund-subtitle" style="margin: 2px 0 0; font-size: 12px; color: var(--text-med); font-weight: 500;">Order #ORD-0000 · Partial Refund</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close" id="btn-close-confirm-modal" title="Cancel">&times;</button>
+      </div>
+
+      <div class="modal-body confirm-refund-body" id="confirm-refund-body">
+        <!-- Rendered dynamically -->
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="btn-cancel-confirm">Back / Cancel</button>
+        <button type="button" class="btn btn-warning" id="btn-execute-refund" style="font-weight: 700; background: #f59e0b; border-color: #f59e0b; color: #fff;">
+          Confirm Refund
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/refund-calculator.js"></script>
+  <script src="js/sales.js"></script>
+</body>
+</html>
+

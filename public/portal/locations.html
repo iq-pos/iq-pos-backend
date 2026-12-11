@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Locations · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Business Locations</h2>
+          <p>Manage store branches and isolated outlets. Assign products, terminals, printers, and staff per branch.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Location</span>
+        </button>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Locations</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Active Branches</div>
+          <div class="value" id="stat-active">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Inactive Branches</div>
+          <div class="value" id="stat-inactive">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Default Branch</div>
+          <div class="value" id="stat-default" style="font-size:15px;">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>All Business Locations</h3>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <select id="status-filter" style="height:36px; border:1px solid #cbd5e1; border-radius:8px; padding:0 10px; font-size:13px;">
+              <option value="">All Status</option>
+              <option value="Active">Active Only</option>
+              <option value="Inactive">Inactive Only</option>
+            </select>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search branch name, code, or city…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Location -->
+  <div class="modal-backdrop" id="location-modal">
+    <div class="modal" style="max-width:600px;">
+      <div class="modal-head">
+        <h3 id="modal-title">Add Location</h3>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="location-form">
+        <div class="modal-body" style="max-height:72vh; overflow-y:auto;">
+          <div class="alert alert-error" id="modal-alert"></div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="loc_name">Location Name *</label>
+              <input type="text" id="loc_name" placeholder="Downtown Flagship" maxlength="150" required />
+            </div>
+            <div class="field">
+              <label for="loc_code">Location Code *</label>
+              <input type="text" id="loc_code" placeholder="DT-01" maxlength="50" required />
+              <span class="hint">Unique branch identifier (e.g. MAIN, DT-01).</span>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="loc_phone">Phone</label>
+              <input type="text" id="loc_phone" placeholder="+1 555-0199" maxlength="50" />
+            </div>
+            <div class="field">
+              <label for="loc_email">Email</label>
+              <input type="email" id="loc_email" placeholder="branch@restaurant.com" maxlength="150" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="loc_addr1">Address Line 1</label>
+            <input type="text" id="loc_addr1" placeholder="123 Market Street" maxlength="255" />
+          </div>
+
+          <div class="field">
+            <label for="loc_addr2">Address Line 2</label>
+            <input type="text" id="loc_addr2" placeholder="Suite 100 / Mall Floor 2" maxlength="255" />
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="loc_city">City</label>
+              <input type="text" id="loc_city" placeholder="City" maxlength="100" />
+            </div>
+            <div class="field">
+              <label for="loc_state">State / Region</label>
+              <input type="text" id="loc_state" placeholder="State" maxlength="100" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="loc_postal">Postal Code</label>
+              <input type="text" id="loc_postal" placeholder="Postal / ZIP Code" maxlength="30" />
+            </div>
+            <div class="field">
+              <label for="loc_country">Country</label>
+              <input type="text" id="loc_country" placeholder="Country" maxlength="100" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="loc_timezone">Timezone</label>
+              <input type="text" id="loc_timezone" placeholder="UTC or Asia/Kolkata" value="UTC" maxlength="100" />
+            </div>
+            <div class="field">
+              <label for="loc_status">Status</label>
+              <select id="loc_status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field" style="margin-top:6px;">
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-weight:600;">
+              <input type="checkbox" id="loc_default" style="width:auto;" />
+              <span>Set as Default Business Location</span>
+            </label>
+            <span class="hint">Legacy POS / QR requests without a specific location fall back to the Default Location.</span>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-save">Save Location</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/locations.js"></script>
+</body>
+</html>

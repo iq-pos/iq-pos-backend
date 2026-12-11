@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Settings · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    /* ── Settings Tabs Navigation ────────────────────────── */
+    .settings-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 20px;
+      border-bottom: 2px solid var(--border-soft);
+      padding-bottom: 2px;
+    }
+    .settings-tab {
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+      border: 1px solid transparent;
+      border-bottom: none;
+      background: transparent;
+      color: var(--text-med);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.15s ease;
+      position: relative;
+      bottom: -2px;
+    }
+    .settings-tab:hover {
+      color: var(--text);
+      background: rgba(0, 0, 0, 0.02);
+    }
+    .settings-tab.active {
+      color: var(--green);
+      background: var(--surface);
+      border-color: var(--border-soft);
+      border-bottom: 2px solid var(--green);
+    }
+
+    .tab-content {
+      display: none;
+    }
+    .tab-content.active {
+      display: block;
+    }
+
+    /* ── Toggle switch ───────────────────────────────────── */
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 48px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: #d1d5db;
+      transition: .25s;
+      border-radius: 26px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: .25s;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+    input:checked + .slider { background-color: var(--green); }
+    input:checked + .slider:before { transform: translateX(22px); }
+
+    /* ── Form Controls & Cards ───────────────────────────── */
+    .form-group {
+      margin-bottom: 16px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+    .form-group .form-control {
+      width: 100%;
+      max-width: 420px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .form-group .form-control:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(61, 184, 58, 0.14);
+    }
+    .form-error {
+      color: var(--red);
+      font-size: 12px;
+      margin-top: 8px;
+      display: none;
+    }
+    .form-help {
+      font-size: 12px;
+      color: var(--text-med);
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .table-empty {
+      text-align: center;
+      color: var(--text-light);
+      padding: 32px;
+      font-size: 13.5px;
+    }
+
+    /* ── Badges ───────────────────────────────────────────── */
+    .badge-code {
+      font-family: 'Consolas', 'SF Mono', Menlo, monospace;
+      background: #f1f5f9;
+      color: #475569;
+      padding: 3px 6px;
+      border-radius: 4px;
+      font-size: 11.5px;
+    }
+    .badge-permanent {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 8px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fde68a;
+    }
+    .channel-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .channel-pos {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .channel-smart {
+      background: #f5f3ff;
+      color: #6d28d9;
+      border: 1px solid #ddd6fe;
+    }
+    .channel-both {
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+    }
+    .badge-locked {
+      color: var(--text-light);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    /* ── Channel Segmented Selector ──────────────────────── */
+    .channel-options {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .channel-option {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 10px 10px;
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+      margin: 0;
+    }
+    .channel-option input[type="radio"] {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .channel-option:has(input:checked) {
+      border-color: var(--green);
+      background: rgba(61, 184, 58, 0.08);
+      box-shadow: 0 0 0 2px rgba(61, 184, 58, 0.16);
+    }
+    .channel-option .opt-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .channel-option .opt-sub {
+      font-size: 11px;
+      color: var(--text-med);
+      line-height: 1.25;
+    }
+
+    /* ── Round-Off Options Grid ───────────────────────────── */
+    .roundoff-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 16px 0 24px 0;
+    }
+    .roundoff-card {
+      position: relative;
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      background: var(--surface);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .roundoff-card:hover {
+      border-color: #cbd5e1;
+      background: #f8fafc;
+    }
+    .roundoff-card input[type="radio"] {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      accent-color: var(--green);
+      width: 18px;
+      height: 18px;
+    }
+    .roundoff-card.selected {
+      border-color: var(--green);
+      background: rgba(61, 184, 58, 0.05);
+      box-shadow: 0 0 0 2px rgba(61, 184, 58, 0.15);
+    }
+    .roundoff-type-tag {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      width: fit-content;
+    }
+    .tag-up {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .tag-down {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fde68a;
+    }
+    .roundoff-val {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .roundoff-desc {
+      font-size: 11.5px;
+      color: var(--text-med);
+    }
+
+    /* ── Live Calculator Preview ──────────────────────────── */
+    .calc-preview-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 16px;
+      margin-top: 16px;
+      max-width: 540px;
+    }
+    .calc-preview-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 0;
+      font-size: 13.5px;
+      border-bottom: 1px dashed #e2e8f0;
+    }
+    .calc-preview-row:last-child {
+      border-bottom: none;
+      padding-top: 10px;
+      margin-top: 4px;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--green);
+    }
+    .badge-diff-pos {
+      color: #047857;
+      font-weight: 600;
+    }
+    .badge-diff-neg {
+      color: #b91c1c;
+      font-weight: 600;
+    }
+    .badge-diff-zero {
+      color: var(--text-med);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <!-- Page header -->
+      <div class="page-head">
+        <div>
+          <h2>Business Settings</h2>
+          <p>Configure Tax, Payment Methods, Round-Off, and Customer Points rules for restaurant operations.</p>
+        </div>
+        <div class="page-head-actions">
+          <a href="customer-settings.html" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none;">
+            <span>👥 Customer Settings</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Settings Navigation Tabs -->
+      <div class="settings-tabs">
+        <button class="settings-tab active" data-tab="tax">
+          <span>Tax Configuration</span>
+        </button>
+        <button class="settings-tab" data-tab="payments">
+          <span>Payment Configuration</span>
+        </button>
+        <button class="settings-tab" data-tab="roundoff">
+          <span>Round-Off Configuration</span>
+        </button>
+        <button class="settings-tab" data-tab="points">
+          <span>Customer Points</span>
+        </button>
+        <button class="settings-tab" data-tab="commission">
+          <span>Commission Configuration</span>
+        </button>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════ -->
+      <!-- TAB 1: TAX CONFIGURATION                               -->
+      <!-- ══════════════════════════════════════════════════════ -->
+      <div class="tab-content active" id="tab-pane-tax">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; align-items: start; margin-bottom: 24px;">
+          <!-- 1A. Individual Taxes Card -->
+          <div class="card" style="margin-bottom: 0;">
+            <div class="card-header" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+              <div>
+                <span class="card-title">Individual Taxes</span>
+                <div style="font-size: 12px; color: var(--text-med); margin-top: 2px;">Create individual tax components (e.g., CGST 2.5%, SGST 2.5%, Service Tax 5%).</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-tax">+ Add Tax</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tax Name</th>
+                    <th>Rate (%)</th>
+                    <th>Status</th>
+                    <th style="text-align: right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="taxes-tbody">
+                  <tr>
+                    <td colspan="4" class="table-empty">Loading taxes…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 1B. Tax Groups Card -->
+          <div class="card" style="margin-bottom: 0;">
+            <div class="card-header" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+              <div>
+                <span class="card-title">Tax Groups</span>
+                <div style="font-size: 12px; color: var(--text-med); margin-top: 2px;">Combine taxes into reusable groups and set one active for POS &amp; Smart Ordering carts.</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-tax-group">+ Create Tax Group</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Group Name</th>
+                    <th>Included Taxes</th>
+                    <th>Total Rate</th>
+                    <th style="text-align: right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="tax-groups-tbody">
+                  <tr>
+                    <td colspan="4" class="table-empty">Loading tax groups…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1C. Business Active Tax Group & Fallback Rate Card -->
+        <div class="card" style="max-width: 680px; margin-bottom: 24px;">
+          <div class="card-header">
+            <span class="card-title">Active Cart Tax &amp; Fallback Rate</span>
+          </div>
+          <div style="padding: 20px;">
+            <p style="color: var(--text-med); font-size: 13.5px; margin-bottom: 18px;">
+              Choose a <strong>Tax Group</strong> to apply to all products in POS &amp; Smart Ordering carts, or select <strong>Single Fallback Tax Rate</strong>.
+            </p>
+
+            <form id="tax-form">
+              <div class="form-group">
+                <label for="active-tax-group-select">Active Business / Cart Tax Group</label>
+                <select id="active-tax-group-select" class="form-control" style="max-width: 380px;">
+                  <option value="">Single Fallback Tax Rate (%)</option>
+                </select>
+                <div class="form-help">
+                  When a Tax Group is selected here, every product in the cart uses all taxes combined inside that Tax Group.
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-top: 18px;">
+                <label for="tax-percentage-input">Default / Fallback Single Tax Rate (%) *</label>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    id="tax-percentage-input"
+                    class="form-control"
+                    placeholder="5.00"
+                    style="max-width: 180px;"
+                    required
+                  />
+                  <span style="font-weight: 600; color: var(--text-med); font-size: 15px;">%</span>
+                </div>
+                <div class="form-help">
+                  Used when no Active Tax Group is selected (e.g. <code>5.00</code> for 5% Tax).
+                </div>
+              </div>
+
+              <div style="margin-top: 24px;">
+                <button type="submit" class="btn btn-primary" id="btn-save-tax">
+                  Save Tax Configuration
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════ -->
+      <!-- TAB 2: PAYMENT CONFIGURATION                           -->
+      <!-- ══════════════════════════════════════════════════════ -->
+      <div class="tab-content" id="tab-pane-payments">
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 16px;">
+          <button class="btn btn-primary" id="btn-add-payment">
+            <span>+</span><span>Add Payment Type</span>
+          </button>
+        </div>
+
+        <!-- Summary stats -->
+        <div class="stat-row">
+          <div class="stat">
+            <div class="label">Total Payment Types</div>
+            <div class="value" id="stat-total">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">Enabled in POS</div>
+            <div class="value" id="stat-pos">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">Enabled in Smart Ordering</div>
+            <div class="value" id="stat-smart">—</div>
+          </div>
+          <div class="stat">
+            <div class="label">Disabled</div>
+            <div class="value" id="stat-disabled">—</div>
+          </div>
+        </div>
+
+        <!-- Payment methods table -->
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Configured Payment Types</span>
+          </div>
+          <div class="table-wrap">
+            <table id="payments-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Payment Type</th>
+                  <th>Identifier Code</th>
+                  <th>Available In</th>
+                  <th>Status</th>
+                  <th>Active Toggle</th>
+                  <th class="actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="payments-tbody">
+                <tr><td colspan="7" class="table-empty">Loading payment types…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════ -->
+      <!-- TAB 3: ROUND-OFF CONFIGURATION (NEW)                   -->
+      <!-- ══════════════════════════════════════════════════════ -->
+      <div class="tab-content" id="tab-pane-roundoff">
+        <div class="card" style="max-width: 800px; margin-bottom: 24px;">
+          <div class="card-header">
+            <span class="card-title">Order Amount Round-Off Configuration</span>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span style="font-size: 13px; font-weight: 500; color: var(--text-med);" id="roundoff-status-label">Enabled</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-roundoff-enabled" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+          <div style="padding: 20px;">
+            <p style="color: var(--text-med); font-size: 13.5px; margin-bottom: 16px;">
+              Automatically adjust the final payable amount on checkout according to standard cash rounding rules.
+              The original amount, round-off adjustment, and final payable amount are recorded separately for every completed order.
+            </p>
+
+            <div id="roundoff-options-section">
+              <label style="font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; display: block;">
+                Select Round-Off Rule *
+              </label>
+
+              <!-- 6 Round-off option cards -->
+              <div class="roundoff-grid">
+                <!-- Round Up Options -->
+                <label class="roundoff-card" data-type="Round Up" data-value="0.05">
+                  <input type="radio" name="roundoff_option" value="Round Up|0.05" />
+                  <span class="roundoff-type-tag tag-up">Round Up</span>
+                  <div class="roundoff-val">0.05</div>
+                  <div class="roundoff-desc">Nearest +$0.05 nickel</div>
+                </label>
+
+                <label class="roundoff-card" data-type="Round Up" data-value="0.10">
+                  <input type="radio" name="roundoff_option" value="Round Up|0.10" />
+                  <span class="roundoff-type-tag tag-up">Round Up</span>
+                  <div class="roundoff-val">0.10</div>
+                  <div class="roundoff-desc">Nearest +$0.10 dime</div>
+                </label>
+
+                <label class="roundoff-card" data-type="Round Up" data-value="1.00">
+                  <input type="radio" name="roundoff_option" value="Round Up|1.00" />
+                  <span class="roundoff-type-tag tag-up">Round Up</span>
+                  <div class="roundoff-val">1.00</div>
+                  <div class="roundoff-desc">Nearest whole +$1.00</div>
+                </label>
+
+                <!-- Round Down Options -->
+                <label class="roundoff-card" data-type="Round Down" data-value="0.05">
+                  <input type="radio" name="roundoff_option" value="Round Down|0.05" />
+                  <span class="roundoff-type-tag tag-down">Round Down</span>
+                  <div class="roundoff-val">0.05</div>
+                  <div class="roundoff-desc">Nearest -$0.05 nickel</div>
+                </label>
+
+                <label class="roundoff-card" data-type="Round Down" data-value="0.10">
+                  <input type="radio" name="roundoff_option" value="Round Down|0.10" />
+                  <span class="roundoff-type-tag tag-down">Round Down</span>
+                  <div class="roundoff-val">0.10</div>
+                  <div class="roundoff-desc">Nearest -$0.10 dime</div>
+                </label>
+
+                <label class="roundoff-card" data-type="Round Down" data-value="1.00">
+                  <input type="radio" name="roundoff_option" value="Round Down|1.00" />
+                  <span class="roundoff-type-tag tag-down">Round Down</span>
+                  <div class="roundoff-val">1.00</div>
+                  <div class="roundoff-desc">Nearest whole -$1.00</div>
+                </label>
+              </div>
+
+              <!-- Live preview calculator -->
+              <div class="calc-preview-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                  <strong style="font-size: 13px; color: var(--text);">Live Calculation Example</strong>
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <span style="font-size: 12px; color: var(--text-med);">Test amount: $</span>
+                    <input type="number" step="0.01" min="0" id="preview-calc-input" value="10.23"
+                           style="width: 75px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--border); border-radius: 4px;" />
+                  </div>
+                </div>
+
+                <div class="calc-preview-row">
+                  <span>Original Amount:</span>
+                  <span id="calc-orig-display">$10.23</span>
+                </div>
+                <div class="calc-preview-row">
+                  <span>Round-Off Adjustment:</span>
+                  <span id="calc-diff-display" class="badge-diff-pos">+0.02</span>
+                </div>
+                <div class="calc-preview-row">
+                  <span>Final Payable Amount:</span>
+                  <span id="calc-payable-display">$10.25</span>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top: 24px;">
+              <button class="btn btn-primary" id="btn-save-roundoff">
+                Save Round-Off Configuration
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════ -->
+      <!-- TAB 4: CUSTOMER POINTS SETTINGS                        -->
+      <!-- ══════════════════════════════════════════════════════ -->
+      <div class="tab-content" id="tab-pane-points">
+        <div class="card">
+          <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <div>
+              <span class="card-title">Customer Points Settings</span>
+              <div style="font-size:12px;color:var(--text-med);margin-top:2px;">
+                Configure loyalty points awarded on qualifying completed orders and points-to-currency redemption conversion.
+              </div>
+            </div>
+            <span id="points-conversion-badge" class="badge badge-primary" style="font-size:13px;padding:6px 12px;">
+              100 Points = ₹1.00
+            </span>
+          </div>
+          <div class="card-body">
+            <div class="alert alert-danger" id="points-form-error" style="display:none;margin-bottom:16px;"></div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;">
+              <div class="form-group">
+                <label for="field-points-value">Points Value *</label>
+                <input type="number" id="field-points-value" class="form-control" min="0" step="1" value="100" />
+                <div class="field-hint">Points awarded once per qualifying completed order (default: 100).</div>
+              </div>
+
+              <div class="form-group">
+                <label for="field-points-min-order">Minimum Order Amount (₹) *</label>
+                <input type="number" id="field-points-min-order" class="form-control" min="0" step="0.01" value="10.00" />
+                <div class="field-hint">Minimum completed order amount required to earn points (default: ₹10).</div>
+              </div>
+
+              <div class="form-group">
+                <label for="field-points-redeem-amount">Points Redemption Amount (₹ per 100 Points) *</label>
+                <input type="number" id="field-points-redeem-amount" class="form-control" min="0.01" step="0.01" value="1.00" />
+                <div class="field-hint">Currency value equal to 100 Points (e.g. ₹1, ₹1.25, ₹0.50).</div>
+              </div>
+            </div>
+
+            <div class="calc-preview" style="margin-top:18px;">
+              <div style="font-size:12px;font-weight:700;color:var(--text-med);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">
+                Redemption Conversion Preview (<span id="points-preview-formula">100 Points = ₹1</span>)
+              </div>
+              <div class="calc-preview-row">
+                <span>100 Points Value:</span>
+                <span id="points-preview-100" style="font-weight:700;">₹1.00</span>
+              </div>
+              <div class="calc-preview-row">
+                <span>200 Points Value:</span>
+                <span id="points-preview-200" style="font-weight:700;">₹2.00</span>
+              </div>
+              <div class="calc-preview-row">
+                <span>500 Points Value:</span>
+                <span id="points-preview-500" style="font-weight:700;">₹5.00</span>
+              </div>
+              <div class="calc-preview-row">
+                <span>1,000 Points Value:</span>
+                <span id="points-preview-1000" style="font-weight:700;color:var(--green-dark);">₹10.00</span>
+              </div>
+            </div>
+
+            <div style="margin-top:24px;">
+              <button class="btn btn-primary" id="btn-save-points">
+                Save Points Settings
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════ -->
+      <!-- TAB 5: COMMISSION CONFIGURATION                        -->
+      <!-- ══════════════════════════════════════════════════════ -->
+      <div class="tab-content" id="tab-pane-commission">
+        <div class="card">
+          <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <div>
+              <span class="card-title">Commission Configuration</span>
+              <div style="font-size:12px;color:var(--text-med);margin-top:2px;">
+                Enable or disable Business Sales Commission. POS syncs this flag at startup and skips all commission queries when OFF.
+              </div>
+            </div>
+            <span id="comm-enabled-badge" class="badge badge-inactive">Disabled (OFF)</span>
+          </div>
+          <div style="padding:20px;">
+            <div class="alert alert-danger" id="comm-form-error" style="display:none;margin-bottom:16px;"></div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;border:1px solid var(--border);border-radius:10px;background:#f8fafc;margin-bottom:18px;">
+              <div>
+                <div style="font-weight:700;font-size:14.5px;color:var(--text);">Enable Business Sales Commission</div>
+                <div id="comm-enabled-hint" style="font-size:12.5px;color:var(--text-med);margin-top:2px;">
+                  OFF — POS saves OFF locally at startup and omits all commission queries on checkout.
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <label class="toggle-switch">
+                  <input type="checkbox" id="comm-enabled-toggle" />
+                  <span class="slider"></span>
+                </label>
+                <span id="comm-enabled-label" style="font-weight:600;font-size:13.5px;">OFF</span>
+              </div>
+            </div>
+
+            <div id="comm-rule-section" style="display:none;">
+              <h4 style="margin:0 0 12px 0;font-size:14px;color:var(--text);">Business Sales Commission Configuration</h4>
+              <div class="form-group">
+                <label for="comm-type">Commission Type</label>
+                <select id="comm-type" class="form-control">
+                  <option value="None">None — Use Group / User commission only</option>
+                  <option value="Fixed">Fixed Commission (Flat amount per qualifying order)</option>
+                  <option value="Percentage">Percentage Commission (% on order total)</option>
+                </select>
+              </div>
+
+              <div id="comm-threshold-wrap" style="display:none;">
+                <div class="form-group">
+                  <label for="comm-min-amt">Minimum Order Amount</label>
+                  <input type="number" id="comm-min-amt" class="form-control" min="0" step="0.01" value="0" />
+                </div>
+
+                <div class="form-group" id="comm-fixed-wrap" style="display:none;">
+                  <label for="comm-fixed-amt">Fixed Commission Amount</label>
+                  <input type="number" id="comm-fixed-amt" class="form-control" min="0" step="0.01" value="0" />
+                </div>
+
+                <div class="form-group" id="comm-pct-wrap" style="display:none;">
+                  <label for="comm-pct">Commission Percentage (%)</label>
+                  <input type="number" id="comm-pct" class="form-control" min="0" max="100" step="0.01" value="0" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="comm-status">Status</label>
+                <select id="comm-status" class="form-control">
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:20px;">
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <a href="commission-groups.html" class="btn btn-secondary" style="text-decoration:none;">Commission Groups</a>
+                <a href="users.html" class="btn btn-secondary" style="text-decoration:none;">Users Commission</a>
+              </div>
+              <button type="button" class="btn btn-primary" id="btn-save-commission">
+                Save Commission Configuration
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Payment Method modal -->
+  <div class="modal-backdrop" id="payment-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="payment-modal-title">Add Payment Type</h3>
+        <button class="modal-close" id="btn-close-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="bs-payment-edit-loc-banner" style="display:none;"></div>
+        <form id="payment-form">
+          <input type="hidden" id="field-id" />
+          <div class="form-group">
+            <label for="field-name">Payment Type Name *</label>
+            <input class="form-control" type="text" id="field-name"
+              placeholder="e.g. Google Pay / PhonePe UPI" required />
+            <small id="permanent-cash-note" style="display:none; color:#b45309; font-size:11.5px; margin-top:4px;">
+              Cash is a permanent payment type — its name and code cannot be changed or deleted.
+            </small>
+          </div>
+          <div class="form-group">
+            <label for="field-code">System Code / Identifier *</label>
+            <input class="form-control" type="text" id="field-code"
+              placeholder="e.g. upi_custom" required />
+            <small style="color: var(--text-med); font-size: 11px;">
+              Unique alphanumeric code (lowercase, no spaces).
+            </small>
+          </div>
+          <div class="form-group">
+            <label>Display Payment Type In *</label>
+            <div class="channel-options" role="radiogroup" aria-label="Payment channel availability">
+              <label class="channel-option">
+                <input type="radio" name="available_in" value="POS" />
+                <span class="opt-title">POS</span>
+                <span class="opt-sub">POS checkout only</span>
+              </label>
+              <label class="channel-option">
+                <input type="radio" name="available_in" value="Smart Ordering" />
+                <span class="opt-title">Smart Ordering</span>
+                <span class="opt-sub">Customer app only</span>
+              </label>
+              <label class="channel-option">
+                <input type="radio" name="available_in" value="Both" checked />
+                <span class="opt-title">Both</span>
+                <span class="opt-sub">POS &amp; Smart Ordering</span>
+              </label>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="field-order">Display Order (Sort Index)</label>
+            <input class="form-control" type="number" id="field-order" value="1" min="0" />
+          </div>
+          <div class="form-group">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+              <input type="checkbox" id="field-enabled" checked
+                style="width:16px; height:16px; accent-color: var(--green);" />
+              <span>Enabled (Active in selected platforms)</span>
+            </label>
+          </div>
+          <div class="form-group" id="bs-payment-update-master-wrap" style="display:none;">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px;">
+              <input type="checkbox" id="field-update-master" style="width:15px; height:15px; accent-color:#2563eb;" />
+              <span>Also update Payment Name &amp; Code across all locations</span>
+            </label>
+          </div>
+          <div id="payment-location-picker"></div>
+          <div class="form-error" id="payment-form-error"></div>
+        </form>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" id="btn-cancel-modal">Cancel</button>
+        <button class="btn btn-primary" id="btn-save-payment">Save Payment Type</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Individual Tax Modal -->
+  <div class="modal-backdrop" id="tax-item-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="tax-item-modal-title">Add Tax</h3>
+        <button class="modal-close" id="btn-close-tax-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="tax-item-form">
+          <input type="hidden" id="tax-item-id" />
+          <div class="form-group">
+            <label for="tax-item-name">Tax Name *</label>
+            <input class="form-control" type="text" id="tax-item-name" placeholder="e.g. CGST, SGST, Service Tax" required />
+          </div>
+          <div class="form-group">
+            <label for="tax-item-percentage">Percentage (%) *</label>
+            <input class="form-control" type="number" id="tax-item-percentage" step="0.01" min="0" max="100" placeholder="e.g. 2.50" required />
+          </div>
+          <div class="form-group">
+            <label for="tax-item-status">Status</label>
+            <select class="form-control" id="tax-item-status">
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+          <div class="form-error" id="tax-item-error"></div>
+        </form>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" id="btn-cancel-tax-modal">Cancel</button>
+        <button class="btn btn-primary" id="btn-save-tax-item">Save Tax</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Tax Group Modal -->
+  <div class="modal-backdrop" id="tax-group-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="tax-group-modal-title">Create Tax Group</h3>
+        <button class="modal-close" id="btn-close-group-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="tax-group-edit-loc-banner" style="display:none;"></div>
+        <form id="tax-group-form">
+          <input type="hidden" id="tax-group-id" />
+          <div class="form-group">
+            <label for="tax-group-name">Tax Group Name *</label>
+            <input class="form-control" type="text" id="tax-group-name" placeholder="e.g. Food GST 5%, Beverage Tax 18%" required />
+          </div>
+          <div class="form-group">
+            <label for="tax-group-desc">Description (Optional)</label>
+            <input class="form-control" type="text" id="tax-group-desc" placeholder="Optional notes about where this group applies" />
+          </div>
+          <div class="form-group">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <label style="margin: 0;">Select Taxes to Combine *</label>
+              <span id="tax-group-total-badge" class="channel-badge channel-both">Total: 0%</span>
+            </div>
+            <div id="tax-group-taxes-list" style="max-height: 210px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--surface);">
+              <div style="color: var(--text-med); font-size: 12.5px;">No taxes created yet. Add taxes first.</div>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="tax-group-status">Status</label>
+            <select class="form-control" id="tax-group-status">
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+          <div class="form-group" id="tax-group-default-wrap" style="display:none;">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">
+              <input type="checkbox" id="tax-group-is-default" style="width:16px; height:16px; accent-color: var(--green);" />
+              <span>Set as Default Tax Group for Selected Location</span>
+            </label>
+          </div>
+          <div class="form-group" id="tax-group-update-master-wrap" style="display:none;">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px;">
+              <input type="checkbox" id="tax-group-update-master" style="width:15px; height:15px; accent-color:#2563eb;" />
+              <span>Also update Group Name, Description &amp; Taxes across all locations</span>
+            </label>
+          </div>
+          <div id="tax-group-location-picker"></div>
+          <div class="form-error" id="tax-group-error"></div>
+        </form>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" id="btn-cancel-group-modal">Cancel</button>
+        <button class="btn btn-primary" id="btn-save-tax-group">Save Tax Group</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/business-settings.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Printer Groups · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    /* Radio options styled as cards */
+    .assignment-type-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 6px;
+      margin-bottom: 4px;
+    }
+    .assignment-type-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+    .assignment-type-card:hover {
+      border-color: var(--border-strong, #cbd5e1);
+      background: #f8fafc;
+    }
+    .assignment-type-card.selected {
+      border-color: var(--green);
+      background: var(--green-light);
+    }
+    .assignment-type-card input[type="radio"] {
+      margin-top: 3px;
+      accent-color: var(--green);
+      cursor: pointer;
+    }
+    .assignment-type-card .card-text .title {
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+    .assignment-type-card .card-text .desc {
+      font-size: 11.5px;
+      color: var(--text-med);
+      margin-top: 2px;
+    }
+
+    /* Multi-select box */
+    .picker-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: #ffffff;
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .picker-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: #f9fafb;
+      border-bottom: 1px solid var(--border);
+    }
+    .picker-search {
+      flex: 1;
+      position: relative;
+    }
+    .picker-search input {
+      width: 100%;
+      height: 32px;
+      font-size: 12.5px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .picker-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .picker-btn {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-med);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .picker-btn:hover {
+      background: #f1f5f9;
+      color: var(--text);
+      border-color: #cbd5e1;
+    }
+
+    .picker-list {
+      max-height: 220px;
+      overflow-y: auto;
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .picker-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.12s;
+      font-size: 13px;
+    }
+    .picker-item:hover {
+      background: #f8fafc;
+    }
+    .picker-item.checked {
+      background: #f0fdf4;
+    }
+    .picker-item input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--green);
+      cursor: pointer;
+    }
+    .picker-item-details {
+      flex: 1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .picker-item-name {
+      font-weight: 500;
+      color: var(--text);
+    }
+    .picker-item-meta {
+      font-size: 11.5px;
+      color: var(--text-light);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Selected Tags Container */
+    .selected-tags-box {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 90px;
+      overflow-y: auto;
+      padding: 2px;
+    }
+    .tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #e0f2fe;
+      color: #0369a1;
+      border: 1px solid #bae6fd;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .tag-pill.tag-category {
+      background: #ecfdf5;
+      color: #047857;
+      border-color: #a7f3d0;
+    }
+    .tag-pill .remove-tag {
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+      opacity: 0.65;
+    }
+    .tag-pill .remove-tag:hover {
+      opacity: 1;
+    }
+
+    .default-behavior-note {
+      margin-top: 10px;
+      padding: 8px 12px;
+      background: #fffbeb;
+      border: 1px solid #fef3c7;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      color: #92400e;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Badge Types */
+    .badge-type-category {
+      background: #ecfdf5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+    }
+    .badge-type-product {
+      background: #eff6ff;
+      color: #1e40af;
+      border: 1px solid #bfdbfe;
+    }
+    .badge-default-all {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fde68a;
+    }
+
+    .item-tags-cell {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      max-width: 380px;
+    }
+    .item-chip {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #f1f5f9;
+      color: #334155;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Printer Groups</h2>
+          <p>Configure which categories or individual products should be printed by a particular printer.</p>
+        </div>
+        <button class="btn btn-primary" id="add-btn">
+          <span>+</span><span>Add Printer Group</span>
+        </button>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Groups</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Category Based</div>
+          <div class="value" id="stat-category">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Product Based</div>
+          <div class="value" id="stat-product">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Default (All Items)</div>
+          <div class="value" id="stat-default">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Configured Printer Groups</h3>
+          <div class="toolbar-filters">
+            <select class="filter-select" id="filter-type" aria-label="Filter by Assignment Type">
+              <option value="">All Types</option>
+              <option value="Category">Category Based</option>
+              <option value="Product">Product Based</option>
+            </select>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search printer group name…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Printer Group Modal -->
+  <div class="modal-backdrop" id="printer-group-modal">
+    <div class="modal" style="max-width: 580px;">
+      <div class="modal-head">
+        <h3 id="modal-title">Add Printer Group</h3>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+
+      <form id="printer-group-form">
+        <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
+          <div class="alert alert-error" id="modal-alert"></div>
+          <div id="pg-edit-loc-banner" style="display:none;"></div>
+
+          <div id="printer-group-location-picker"></div>
+
+          <!-- Group Name -->
+          <div class="field">
+            <label for="group-name">Printer Group Name *</label>
+            <input type="text" id="group-name" placeholder="e.g. Kitchen Hot Meals, Bar Drinks, Dessert Counter" maxlength="150" required />
+            <span class="hint">Identifies this printing group in printer coverage settings.</span>
+          </div>
+
+          <!-- Description -->
+          <div class="field">
+            <label for="group-description">Description (Optional)</label>
+            <input type="text" id="group-description" placeholder="e.g. Routes all appetizers and gravies to kitchen line" maxlength="255" />
+          </div>
+
+          <div class="field" id="pg-update-master-wrap" style="display:none;margin-top:-4px;margin-bottom:10px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+              <input type="checkbox" id="pg-update-master" style="width:15px;height:15px;accent-color:#2563eb;" />
+              <span>Also update Group Name &amp; Description across all locations</span>
+            </label>
+          </div>
+
+          <!-- Assignment Type -->
+          <div class="field">
+            <label>Assignment Type *</label>
+            <div class="assignment-type-group">
+              <label class="assignment-type-card selected" id="card-type-category">
+                <input type="radio" name="assignment_type" value="Category" id="type-category" checked />
+                <div class="card-text">
+                  <div class="title">Category</div>
+                  <div class="desc">Print items belonging to chosen categories</div>
+                </div>
+              </label>
+              <label class="assignment-type-card" id="card-type-product">
+                <input type="radio" name="assignment_type" value="Product" id="type-product" />
+                <div class="card-text">
+                  <div class="title">Product</div>
+                  <div class="desc">Print specific individual products</div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Category Selection Section -->
+          <div id="section-category">
+            <div class="field" style="margin-bottom: 0;">
+              <div style="display: flex; justify-content: space-between; align-items: baseline;">
+                <label>Select Categories</label>
+                <span style="font-size: 12px; color: var(--text-med);" id="category-count-label">0 selected</span>
+              </div>
+              <div class="picker-box">
+                <div class="picker-toolbar">
+                  <div class="picker-search">
+                    <input type="text" id="category-search" placeholder="Search categories…" />
+                  </div>
+                  <div class="picker-actions">
+                    <button type="button" class="picker-btn" id="category-select-all">Select All</button>
+                    <button type="button" class="picker-btn" id="category-clear-all">Clear</button>
+                  </div>
+                </div>
+                <div class="picker-list" id="category-list">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+            </div>
+
+            <!-- Selected Category Chips -->
+            <div class="selected-tags-box" id="category-selected-tags"></div>
+
+            <div class="default-behavior-note">
+              <span>ℹ️</span>
+              <span><strong>Default Printing:</strong> When no categories are selected, the printer prints all applicable products.</span>
+            </div>
+          </div>
+
+          <!-- Product Selection Section -->
+          <div id="section-product" style="display: none;">
+            <div class="field" style="margin-bottom: 0;">
+              <div style="display: flex; justify-content: space-between; align-items: baseline;">
+                <label>Select Individual Products</label>
+                <span style="font-size: 12px; color: var(--text-med);" id="product-count-label">0 selected</span>
+              </div>
+              <div class="picker-box">
+                <div class="picker-toolbar">
+                  <div class="picker-search">
+                    <input type="text" id="product-search" placeholder="Search products by name or category…" />
+                  </div>
+                  <div class="picker-actions">
+                    <button type="button" class="picker-btn" id="product-select-all">Select All</button>
+                    <button type="button" class="picker-btn" id="product-clear-all">Clear</button>
+                  </div>
+                </div>
+                <div class="picker-list" id="product-list">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+            </div>
+
+            <!-- Selected Product Chips -->
+            <div class="selected-tags-box" id="product-selected-tags"></div>
+
+            <div class="default-behavior-note">
+              <span>ℹ️</span>
+              <span><strong>Default Printing:</strong> When no products are selected, the printer prints all applicable products.</span>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-submit">Save Printer Group</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/printer-groups.js"></script>
+</body>
+</html>

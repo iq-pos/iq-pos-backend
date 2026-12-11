@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customer Settings · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    .switch-container {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 16px;
+      background: #f9fafb;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-bottom: 14px;
+    }
+    .switch-container:last-child {
+      margin-bottom: 0;
+    }
+    .switch-info {
+      max-width: 82%;
+    }
+    .switch-title {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .switch-desc {
+      font-size: 12.5px;
+      color: var(--text-med);
+      line-height: 1.5;
+    }
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 52px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #d1d5db;
+      transition: .25s;
+      border-radius: 28px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 20px;
+      width: 20px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: .25s;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    input:checked + .slider {
+      background-color: var(--green);
+    }
+    input:checked + .slider:before {
+      transform: translateX(24px);
+    }
+    .setting-alert {
+      display: none;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      margin-top: 14px;
+    }
+    .setting-alert.success {
+      display: block;
+      background: var(--green-light);
+      border: 1px solid var(--green-border);
+      color: var(--green-dark);
+    }
+    .setting-alert.error {
+      display: block;
+      background: var(--red-light);
+      border: 1px solid var(--red-border);
+      color: var(--red);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Customer Settings</h2>
+          <p>Configure Smart Ordering customer authentication, socket connectivity, and POS Credits &amp; Points options.</p>
+        </div>
+        <div class="page-head-actions" style="display: flex; gap: 10px;">
+          <a href="business-settings.html" class="btn btn-secondary" style="text-decoration: none;">
+            <span>⚙️ Business Settings</span>
+          </a>
+          <a href="customers.html" class="btn btn-secondary" style="text-decoration: none;">
+            <span>👥 Customers</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Smart Ordering Settings -->
+      <div class="card" style="margin-bottom: 22px;">
+        <div class="card-head">
+          <h3>Smart Ordering Settings</h3>
+          <span id="customer-auth-badge" class="badge badge-sub">Phone Only</span>
+        </div>
+        <div style="padding: 20px;">
+          <!-- 1. Phone Only -->
+          <div class="switch-container">
+            <div class="switch-info">
+              <div class="switch-title">1. Phone Only</div>
+              <div class="switch-desc">
+                Customer registration and sign-in should use the phone number.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="cs-toggle-phone-only" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <!-- 2. Register with Password -->
+          <div class="switch-container">
+            <div class="switch-info">
+              <div class="switch-title">2. Register with Password (Enable / Disable)</div>
+              <div class="switch-desc">
+                <strong>Enabled:</strong> Customers must register using Name, Phone Number, and Password. A password is required during login.<br />
+                <strong>Disabled:</strong> Customers register using Name and Phone Number only. Sign-in is phone-based with instant lookup.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="cs-toggle-password" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <!-- 3. Smart Ordering / Delivery Module -->
+          <div class="switch-container">
+            <div class="switch-info">
+              <div class="switch-title">3. Smart Ordering / Delivery Module (Enable / Disable)</div>
+              <div class="switch-desc">
+                <strong>Enabled:</strong> The customer-facing Smart Ordering web application is active. Table sockets must connect in real time to support instant order and status updates.<br />
+                <strong>Disabled (Default):</strong> Block all customer-facing table socket connections. Only staff POS, KDS, and ODS connections should remain active. This option is suitable for businesses operating purely with in-store POS.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="cs-toggle-delivery" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Customer Credits & Points Settings -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Customer Credits &amp; Points Settings</h3>
+            <span class="hint" style="display: block; margin-top: 2px; font-size: 12px; color: var(--text-med);">
+              Control the visibility of Credits and Points payment options in the POS payment type selection popup.
+            </span>
+          </div>
+        </div>
+        <div style="padding: 20px;">
+          <!-- 4. Customer Credits -->
+          <div class="switch-container">
+            <div class="switch-info">
+              <div class="switch-title">4. Customer Credits (Enable / Disable)</div>
+              <div class="switch-desc">
+                <strong>Enabled:</strong> Display the Credits payment option in the POS payment type selection popup.<br />
+                <strong>Disabled:</strong> Hide the Credits payment option button in the POS payment type selection popup.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="cs-toggle-credits" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <!-- 5. Customer Points -->
+          <div class="switch-container">
+            <div class="switch-info">
+              <div class="switch-title">5. Customer Points (Enable / Disable)</div>
+              <div class="switch-desc">
+                <strong>Enabled:</strong> Display the Points payment option in the POS payment type selection popup.<br />
+                <strong>Disabled:</strong> Hide the Points payment option button in the POS payment type selection popup.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="cs-toggle-points" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div style="margin-top: 18px; display: flex; align-items: center; gap: 12px;">
+            <button type="button" class="btn btn-primary" id="btn-save-customer-settings">
+              Save Customer Settings
+            </button>
+          </div>
+
+          <div id="cs-setting-feedback" class="setting-alert"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/customer-settings.js"></script>
+</body>
+</html>

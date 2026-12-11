@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customers & Settings · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    .switch-container {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px;
+      background: #f9fafb;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-bottom: 16px;
+    }
+    .switch-info {
+      max-width: 80%;
+    }
+    .switch-title {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .switch-desc {
+      font-size: 12px;
+      color: var(--text-med);
+      line-height: 1.4;
+    }
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 52px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #d1d5db;
+      transition: .25s;
+      border-radius: 28px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 20px;
+      width: 20px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: .25s;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+    input:checked + .slider {
+      background-color: var(--green);
+    }
+    input:checked + .slider:before {
+      transform: translateX(24px);
+    }
+    .setting-alert {
+      display: none;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      margin-top: 12px;
+    }
+    .setting-alert.success {
+      display: block;
+      background: var(--green-light);
+      border: 1px solid var(--green-border);
+      color: var(--green-dark);
+    }
+    .setting-alert.error {
+      display: block;
+      background: var(--red-light);
+      border: 1px solid var(--red-border);
+      color: var(--red);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Customers & Smart Ordering</h2>
+          <p>Manage dine-in customers and configure authentication security settings.</p>
+        </div>
+        <div class="page-head-actions">
+          <a href="customer-credits.html" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px; text-decoration: none;">
+            <span>💳 View Credits</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Card: Smart Ordering Settings -->
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-head">
+          <h3>Smart Ordering Settings</h3>
+          <span id="setting-status-badge" class="badge badge-sub">Loaded</span>
+        </div>
+        <div style="padding: 20px;">
+          <div class="switch-container">
+            <div class="switch-info">
+              <div class="switch-title">Register with Password (Enable / Disable)</div>
+              <div class="switch-desc">
+                <strong>Enabled:</strong> Customers are required to set a password during registration (Name, Phone Number, Password) and must provide password to log in.<br />
+                <strong>Disabled:</strong> Customers register with Name and Phone Number only. Sign-in is phone-based with instant lookup.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggle-password-setting" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <!-- Delivery / Smart Ordering Module toggle -->
+          <div class="switch-container" style="margin-top: 16px;">
+            <div class="switch-info">
+              <div class="switch-title">Smart Ordering / Delivery Module (Enable / Disable)</div>
+              <div class="switch-desc">
+                <strong>Enabled:</strong> Customer-facing Smart Ordering web app is active. Table sockets connect in real time for instant order and status updates.<br />
+                <strong>Disabled (default):</strong> All customer table sockets are blocked. Only staff POS, KDS, and ODS connections remain active. Suitable for pure in-store POS deployments.
+              </div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggle-delivery-module" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="field" style="margin-bottom: 12px;">
+            <label for="input-base-url">Smart Ordering App Web Base URL</label>
+            <div style="display: flex; gap: 10px;">
+              <input type="url" id="input-base-url" placeholder="http://localhost:5173" style="max-width: 400px;" />
+              <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+            </div>
+            <span class="hint">The customer Web App URL encoded into Table QR codes (e.g., http://localhost:5173 or your deployed web address).</span>
+          </div>
+
+          <div class="field" style="margin-bottom: 12px; margin-top: 16px;">
+            <label for="input-signup-url">Customer Registration / Signup URL</label>
+            <div style="display: flex; gap: 10px;">
+              <input type="text" id="input-signup-url" readonly style="max-width: 400px; background: #f8fafc;" />
+              <button class="btn btn-secondary" id="btn-copy-signup-url" type="button">Copy Signup Link</button>
+            </div>
+            <span class="hint">Direct link for customers to sign up under your business. Contains your dynamic business_id.</span>
+          </div>
+
+          <div id="setting-feedback" class="setting-alert"></div>
+        </div>
+      </div>
+
+      <!-- Stats -->
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Customers</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Password Protected</div>
+          <div class="value" id="stat-password">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Phone Only</div>
+          <div class="value" id="stat-phone-only">—</div>
+        </div>
+      </div>
+
+      <!-- Customers List Card -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Customer Directory</h3>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="add-customer-btn">
+              <span>+</span><span>Add Customer</span>
+            </button>
+            <div class="search-box">
+              <input type="text" id="search" placeholder="Search customer name or phone…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+        <div id="pagination-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Add / Edit Customer & Locations Modal -->
+  <div class="modal-backdrop" id="customer-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="customer-modal-title">Add Customer</h3>
+        <button type="button" class="modal-close" id="customer-modal-close">&times;</button>
+      </div>
+      <form id="customer-form">
+        <div class="modal-body">
+          <div class="alert alert-error" id="customer-modal-alert"></div>
+          <div class="field">
+            <label for="cust-name">Customer Name *</label>
+            <input type="text" id="cust-name" placeholder="Full name" maxlength="120" required />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="cust-phone">Phone Number *</label>
+              <input type="text" id="cust-phone" placeholder="Mobile number" maxlength="30" required />
+            </div>
+            <div class="field">
+              <label for="cust-status">Status</label>
+              <select id="cust-status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+          <div id="customer-shared-note" class="hint" style="margin-top:6px;">
+            Customers are shared across all business locations.
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="customer-modal-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="customer-modal-save">Save Customer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/customers.js"></script>
+</body>
+</html>

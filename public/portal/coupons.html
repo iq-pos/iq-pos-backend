@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coupon Management · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    /* ── Toggle switch (matches payments.html) ───────────── */
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+      vertical-align: middle;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: #d1d5db;
+      transition: .25s;
+      border-radius: 24px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 4px;
+      bottom: 4px;
+      background-color: #ffffff;
+      transition: .25s;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+    input:checked + .slider { background-color: var(--green); }
+    input:checked + .slider:before { transform: translateX(20px); }
+
+    /* ── Filters toolbar ─────────────────────────────────── */
+    .toolbar-filters {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toolbar-filters .search-box {
+      min-width: 220px;
+    }
+    .filter-select {
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      outline: none;
+      cursor: pointer;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .filter-select:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(61, 184, 58, 0.14);
+    }
+
+    /* ── Code & type badges ──────────────────────────────── */
+    .badge-code {
+      display: inline-block;
+      font-family: 'Consolas', 'SF Mono', Menlo, monospace;
+      background: #f1f5f9;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+
+    .type-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .type-discount {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .type-promo {
+      background: #f5f3ff;
+      color: #6d28d9;
+      border: 1px solid #ddd6fe;
+    }
+    .type-voucher {
+      background: #fffbeb;
+      color: #b45309;
+      border: 1px solid #fde68a;
+    }
+
+    .schedule-tag {
+      display: inline-block;
+      margin-top: 3px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .schedule-expired {
+      background: var(--red-light);
+      color: #b91c1c;
+      border: 1px solid var(--red-border);
+    }
+    .schedule-upcoming {
+      background: var(--blue-light);
+      color: #1d4ed8;
+      border: 1px solid var(--blue-border);
+    }
+
+    .usage-exhausted {
+      color: var(--red);
+      font-weight: 600;
+    }
+
+    /* ── Coupon code generator row ───────────────────────── */
+    .code-input-wrap {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .code-input-wrap input {
+      flex: 1;
+      text-transform: uppercase;
+      font-family: 'Consolas', 'SF Mono', Menlo, monospace;
+      letter-spacing: 0.5px;
+      font-weight: 600;
+    }
+
+    .gst-hint-box {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      line-height: 1.45;
+      margin-bottom: 16px;
+      border: 1px solid var(--blue-border);
+      background: var(--blue-light);
+      color: #1e40af;
+    }
+    .gst-hint-box.after-gst {
+      border-color: #ddd6fe;
+      background: #f5f3ff;
+      color: #5b21b6;
+    }
+
+    .status-cell-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 640px) {
+      .toolbar-filters {
+        width: 100%;
+      }
+      .toolbar-filters .search-box {
+        max-width: none;
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Coupon Management</h2>
+          <p>Create and manage Discounts, Promo Codes, and Vouchers with GST rules, validity windows, and redemption caps.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-primary" id="btn-add-coupon">
+            <span>+</span><span>Create Coupon</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat">
+          <div class="label">Total Coupons</div>
+          <div class="value" id="stat-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Active</div>
+          <div class="value" id="stat-active">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Inactive</div>
+          <div class="value" id="stat-inactive">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Total Redeemed</div>
+          <div class="value" id="stat-redeemed">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Configured Coupons</h3>
+          <div class="toolbar-filters">
+            <select class="filter-select" id="filter-type" aria-label="Filter by coupon type">
+              <option value="">All Types</option>
+              <option value="Discount">Discount (Before GST)</option>
+              <option value="Promo Code">Promo Code (After GST)</option>
+              <option value="Voucher">Voucher (After GST)</option>
+            </select>
+            <select class="filter-select" id="filter-status" aria-label="Filter by status">
+              <option value="">All Statuses</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+            <div class="search-box">
+              <input type="text" id="search-coupons" placeholder="Search name or code…" />
+            </div>
+          </div>
+        </div>
+        <div id="table-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Create / Edit Coupon Modal -->
+  <div class="modal-backdrop" id="coupon-modal">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h3 id="modal-title">Create Coupon</h3>
+        <button type="button" class="modal-close" id="btn-close-modal">&times;</button>
+      </div>
+
+      <form id="coupon-form" novalidate>
+        <div class="modal-body">
+          <div class="alert alert-error" id="modal-alert"></div>
+          <div id="coupon-edit-loc-banner" style="display:none;"></div>
+          <input type="hidden" id="field-id" />
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-name">Coupon Name *</label>
+              <input type="text" id="field-name" placeholder="e.g. Diwali Offer" maxlength="150" required />
+            </div>
+
+            <div class="field">
+              <label for="field-code">Coupon Code *</label>
+              <div class="code-input-wrap">
+                <input type="text" id="field-code" placeholder="e.g. DIWALI50" maxlength="64" required />
+                <button type="button" class="btn btn-secondary" id="btn-generate-code">Generate</button>
+              </div>
+              <span class="hint">Letters, numbers, "-" or "_" (stored in uppercase).</span>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-coupon-type">Coupon Type *</label>
+              <select id="field-coupon-type">
+                <option value="Discount">Discount</option>
+                <option value="Promo Code">Promo Code</option>
+                <option value="Voucher">Voucher</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="field-status">Status *</label>
+              <select id="field-status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="gst-hint-box" id="gst-mode-hint"></div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-discount-type">Discount Type *</label>
+              <select id="field-discount-type">
+                <option value="fixed">Fixed Amount (₹)</option>
+                <option value="percentage">Percentage (%)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="field-discount-value" id="label-discount-value">Discount Value (₹) *</label>
+              <input type="number" id="field-discount-value" step="0.01" min="0.01" placeholder="100.00" required />
+              <span class="hint" id="hint-discount-value">Fixed amount deducted per eligible order.</span>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-min-purchase">Minimum Purchase Amount (₹)</label>
+              <input type="number" id="field-min-purchase" step="0.01" min="0" value="0" placeholder="0.00" />
+            </div>
+
+            <div class="field">
+              <label for="field-min-quantity">Minimum Quantity</label>
+              <input type="number" id="field-min-quantity" step="1" min="1" value="1" placeholder="1" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-total-quantity">Coupon Quantity *</label>
+              <input type="number" id="field-total-quantity" step="1" min="1" value="100" placeholder="100" required />
+              <span class="hint" id="hint-total-quantity">Total number of redemptions allowed across orders.</span>
+            </div>
+            <div></div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-start-date">Start Date *</label>
+              <input type="date" id="field-start-date" required />
+            </div>
+
+            <div class="field">
+              <label for="field-end-date">End Date *</label>
+              <input type="date" id="field-end-date" required />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="field-start-time">Start Time *</label>
+              <input type="time" id="field-start-time" value="00:00" required />
+            </div>
+
+            <div class="field">
+              <label for="field-end-time">End Time *</label>
+              <input type="time" id="field-end-time" value="23:59" required />
+            </div>
+          </div>
+
+          <div class="field" id="coupon-update-master-wrap" style="display:none;margin-bottom:10px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+              <input type="checkbox" id="coupon_update_master" style="width:15px;height:15px;accent-color:#2563eb;" />
+              <span>Also update Coupon Name, Code &amp; Type across all locations</span>
+            </label>
+          </div>
+
+          <div id="coupon-location-picker"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-coupon">Save Coupon</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/coupons.js"></script>
+</body>
+</html>
+

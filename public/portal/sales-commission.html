@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Sales Commission Configuration · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Business Sales Commission Configuration</h2>
+          <p>Master switch &amp; business-standard Fixed or Percentage commission rule across completed orders.</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="commission-groups.html" class="btn btn-secondary" style="text-decoration:none;">
+            <span>Manage Commission Groups</span>
+          </a>
+          <a href="users.html" class="btn btn-secondary" style="text-decoration:none;">
+            <span>Manage Users</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="card" style="padding: 24px;">
+        <div id="loading-state" style="padding: 36px; text-align: center; color: var(--text-med);">
+          Loading Business Sales Commission Configuration…
+        </div>
+
+        <form id="commission-config-form" style="display: none;">
+          <div class="alert alert-error" id="config-alert"></div>
+
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 16px;
+              flex-wrap: wrap;
+              padding: 14px 16px;
+              border: 1px solid #e2e8f0;
+              border-radius: 10px;
+              background: #f8fafc;
+              margin-bottom: 18px;
+            "
+          >
+            <div>
+              <div style="font-weight: 700; font-size: 14.5px; color: #0f172a;">
+                Enable Business Sales Commission
+              </div>
+              <div id="sc-master-hint" style="font-size: 12.5px; color: #475569; margin-top: 2px;">
+                OFF — POS skips all commission queries on completed orders.
+              </div>
+            </div>
+            <label style="display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600;">
+              <input id="sc-master-enabled" type="checkbox" style="width: 18px; height: 18px;" />
+              <span id="sc-master-label">Disabled (OFF)</span>
+            </label>
+          </div>
+
+          <div id="sc-rule-section" style="display: none;">
+            <div class="field">
+              <label for="sc-type">Commission Type</label>
+              <select id="sc-type">
+                <option value="None">None — No business-standard commission</option>
+                <option value="Fixed">Fixed Commission (Flat amount per qualifying order)</option>
+                <option value="Percentage">Percentage Commission (% on order total)</option>
+              </select>
+            </div>
+
+            <div id="sc-threshold-wrap" style="display: none;">
+              <div class="field">
+                <label for="sc-min-amt">Minimum Order Amount</label>
+                <input id="sc-min-amt" type="number" min="0" step="0.01" placeholder="0.00" value="0" />
+                <span class="hint">
+                  If a completed order total is below this amount, Business Commission saved is 0.
+                </span>
+              </div>
+
+              <div class="field" id="sc-fixed-wrap" style="display: none;">
+                <label for="sc-fixed-amt">Fixed Commission Amount</label>
+                <input id="sc-fixed-amt" type="number" min="0" step="0.01" placeholder="0.00" value="0" />
+                <span class="hint">
+                  Applied once per completed order that reaches Minimum Order Amount.
+                </span>
+              </div>
+
+              <div class="field" id="sc-pct-wrap" style="display: none;">
+                <label for="sc-pct">Commission Percentage (%)</label>
+                <input id="sc-pct" type="number" min="0" max="100" step="0.01" placeholder="0.00" value="0" />
+                <span class="hint">Allowed range: 0 to 100%.</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="sc-status">Status</label>
+              <select id="sc-status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <div
+            style="
+              background: #f8fafc;
+              border: 1px solid #e2e8f0;
+              border-radius: 10px;
+              padding: 14px 16px;
+              font-size: 13px;
+              color: #475569;
+              margin: 18px 0 20px;
+              line-height: 1.5;
+            "
+          >
+            <strong>Three Independent Commission Types:</strong>
+            <br />1. <strong>Commission Groups:</strong> Applied for groups assigned to the user — Product Groups first (Minimum Units &amp; Minimum Amount), then Category Groups on remaining eligible items only.
+            <br />2. <strong>User Commission %:</strong> Applied on remaining items not covered by Product or Category groups (when user mode is <em>User</em> or <em>Both</em>).
+            <br />3. <strong>Business Sales Commission Configuration:</strong> Always applied independently when enabled, Active, and user mode is <em>Business</em> or <em>Both</em>. Completed &amp; refunded historical orders are never recalculated.
+          </div>
+
+          <div style="display: flex; justify-content: flex-end;">
+            <button type="submit" class="btn btn-primary" id="save-config-btn">Save Configuration</button>
+          </div>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/sales-commission.js"></script>
+</body>
+</html>
