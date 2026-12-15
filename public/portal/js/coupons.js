@@ -394,23 +394,34 @@
   var couponLocPicker = null;
 
   var editingCouponLoc = null;
+  var initialCouponMasterJson = '';
   var couponMasterToggle = document.getElementById('coupon_update_master');
   var couponMasterWrap = document.getElementById('coupon-update-master-wrap');
 
-  function syncCouponMasterLock() {
-    var locked = Boolean(editingCouponLoc && !(couponMasterToggle && couponMasterToggle.checked));
-    fieldName.disabled = locked;
-    fieldCode.disabled = locked;
-    fieldCouponType.disabled = locked;
-    if (btnGenerateCode) btnGenerateCode.disabled = locked;
+  function couponMasterSnapshot() {
+    return JSON.stringify({
+      coupon_name: String(fieldName.value || '').trim(),
+      coupon_code: String(fieldCode.value || '').trim().toUpperCase(),
+      coupon_type: String(fieldCouponType.value || 'Discount'),
+    });
   }
-  if (couponMasterToggle) {
-    couponMasterToggle.addEventListener('change', syncCouponMasterLock);
+
+  function syncCouponMasterLock() {
+    fieldName.disabled = false;
+    fieldCode.disabled = false;
+    fieldCouponType.disabled = false;
+    if (btnGenerateCode) btnGenerateCode.disabled = false;
+  }
+
+  function syncCouponMasterAutoCheck() {
+    if (!editingCouponLoc || !couponMasterToggle) return;
+    couponMasterToggle.checked = couponMasterSnapshot() !== initialCouponMasterJson;
   }
 
   function openCreateModal() {
     editingCoupon = null;
     editingCouponLoc = null;
+    initialCouponMasterJson = '';
     clearModalError();
     modalTitle.textContent = 'Create Coupon';
     btnSaveCoupon.textContent = 'Create Coupon';
@@ -482,15 +493,16 @@
     updateGstHint();
     updateDiscountTypeUi();
     Portal.renderEditingLocationBanner('coupon-edit-loc-banner', editingCouponLoc);
+    syncCouponMasterLock();
+    initialCouponMasterJson = editingCouponLoc ? couponMasterSnapshot() : '';
     if (couponMasterWrap) couponMasterWrap.style.display = '';
     if (couponMasterToggle) couponMasterToggle.checked = false;
-    syncCouponMasterLock();
 
     var cpHost = document.getElementById('coupon-location-picker');
     couponLocPicker = null;
     if (cpHost) { cpHost.innerHTML = ''; cpHost.style.display = 'none'; }
     Portal.openModal('coupon-modal');
-    fieldDiscountValue.focus();
+    fieldName.focus();
   }
 
   function openEditModal(id) {
@@ -599,10 +611,11 @@
     event.preventDefault();
     clearModalError();
 
-    var isMasterAllowed = !editingCouponLoc || (couponMasterToggle && couponMasterToggle.checked);
     var couponName = fieldName.value.trim();
     var couponCode = fieldCode.value.trim().toUpperCase();
     fieldCode.value = couponCode;
+    var masterChanged = Boolean(editingCouponLoc && (couponMasterSnapshot() !== initialCouponMasterJson));
+    var isMasterAllowed = !editingCouponLoc || masterChanged || Boolean(couponMasterToggle && couponMasterToggle.checked);
 
     if (isMasterAllowed && !couponName) return showModalError('Coupon Name is required.');
     if (isMasterAllowed && !couponCode) return showModalError('Coupon Code is required.');
@@ -785,7 +798,11 @@
   Portal.bindModalDismiss('coupon-modal', closeModal);
 
   couponForm.addEventListener('submit', handleSave);
-  fieldCouponType.addEventListener('change', updateGstHint);
+  fieldName.addEventListener('input', syncCouponMasterAutoCheck);
+  fieldCouponType.addEventListener('change', function () {
+    updateGstHint();
+    syncCouponMasterAutoCheck();
+  });
   fieldDiscountType.addEventListener('change', updateDiscountTypeUi);
 
   fieldCode.addEventListener('input', function () {
@@ -796,10 +813,12 @@
       fieldCode.value = upper;
       try { fieldCode.setSelectionRange(start, end); } catch (_) { }
     }
+    syncCouponMasterAutoCheck();
   });
 
   btnGenerateCode.addEventListener('click', function () {
     fieldCode.value = generateRandomCode();
+    syncCouponMasterAutoCheck();
     fieldCode.focus();
   });
 

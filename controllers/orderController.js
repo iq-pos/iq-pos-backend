@@ -4,8 +4,10 @@ const { emitToBusiness, emitToTable } = require('../socket');
 const {
   createTicketForOrder,
   closeTicketsForOrder,
+  closeTicketsForOrderInBackground,
   readVoidItemsByOrderIds,
 } = require('./kitchenTicketController');
+const { getKdsAndTicketSettings } = require('./settingsController');
 const { getActiveShiftFromCache, setActiveShiftInCache } = require('./cashFloatController');
 const {
   round2,
@@ -16,9 +18,14 @@ const {
   formatCouponRow,
   getDeductionMode,
   buildEffectiveCouponSelectSql,
+  serializeAppliedCouponsJson,
 } = require('../utils/couponValidator');
-const { computeOrderRefundSnapshot } = require('../utils/refundCalculator');
-const { getBusinessTaxConfig, parseJsonField } = require('../utils/taxHelper');
+const { computeOrderRefundSnapshot, taxComponentKey } = require('../utils/refundCalculator');
+const {
+  getBusinessTaxConfig,
+  parseJsonField,
+  enrichItemsWithProductTax,
+} = require('../utils/taxHelper');
 const { computeRoundOff, getBusinessRoundOffSettings } = require('../utils/roundOffCalculator');
 const { getPendingSyncForTerminal, parseTerminalId } = require('../utils/productSyncTracker');
 const {
@@ -26,6 +33,7 @@ const {
   persistOrderItemModifiers,
   attachOrderItemModifiersAndCombos,
 } = require('../utils/modifierHelper');
+const { applyVariationLocationStockDelta } = require('../utils/variationHelper');
 const {
   validateBusinessId,
 } = require('../utils/businessValidator');
@@ -204,6 +212,9 @@ function attachRefundSummaries(orders, roundOffSettings = null) {
         if (it && it.refunded_tax_breakdown !== undefined) {
           it.refunded_tax_breakdown = parseJsonField(it.refunded_tax_breakdown, null);
         }
+        if (it && it.variation_options_json !== undefined) {
+          it.variation_options = parseJsonField(it.variation_options_json, []);
+        }
       }
     }
     const snap = computeOrderRefundSnapshot(ord, {
@@ -352,7 +363,7 @@ async function generateOrderNumber(runner = db, businessId = null) {
  * Resolve or register customer in the centralized `customers` table.
  * Returns { customerId, customerName, customerPhone }.
  */
-async function resolveCustomerRecord(runner, { customerId = null, customerName = null, customerPhone = null, authCustomer = null, businessId = null, locationId = null } = {}) {
+async function resolveCustomerRecord(runner, { customerId = null, customerName = null, customerPhone = null, authCustomer = null, businessId = null, locationId = null, isGuest = false } = {}) {
   // Customers remain shared across all business locations (scoped only by business_id).
   let resolvedId = customerId ? parseInt(customerId, 10) : (authCustomer?.id ? parseInt(authCustomer.id, 10) : null);
   if (isNaN(resolvedId) || resolvedId <= 0) {
@@ -366,6 +377,17 @@ async function resolveCustomerRecord(runner, { customerId = null, customerName =
   let phoneVal = (customerPhone !== undefined && customerPhone !== null && String(customerPhone).trim())
     ? String(customerPhone).trim().substring(0, 30)
     : (authCustomer?.phone ? String(authCustomer.phone).trim().substring(0, 30) : null);
+
+  // Guest checkout never persists or creates a customer row in `customers`.
+  if (isGuest && !resolvedId && !phoneVal) {
+    return {
+      customerId: null,
+      customerName: null,
+      customerPhone: null,
+      customerCredits: 0.0,
+      customerPoints: 0,
+    };
+  }
 
   // 1. If customer_id provided, look up from customers table
   if (resolvedId) {
@@ -426,8 +448,9 @@ async function resolveCustomerRecord(runner, { customerId = null, customerName =
     };
   }
 
-  // 3. If only customer name provided (and not a generic walk-in label)
-  if (nameVal && nameVal.toLowerCase() !== 'walk-in' && nameVal.toLowerCase() !== 'walk-in customer') {
+  // 3. If only customer name provided (and not a generic walk-in/guest label)
+  const lowerName = nameVal ? nameVal.toLowerCase() : '';
+  if (nameVal && lowerName !== 'walk-in' && lowerName !== 'walk-in customer' && lowerName !== 'guest' && lowerName !== 'guest customer') {
     const [ins] = await runner.execute(
       'INSERT INTO customers (name, phone, credits, points, status, business_id) VALUES (?, NULL, 0.00, 0, ?, ?)',
       [nameVal, 'Active', businessId]
@@ -451,7 +474,7 @@ async function resolveCustomerRecord(runner, { customerId = null, customerName =
 }
 
 const VALID_STATUSES = ['Pending', 'KitchenIn', 'Completed', 'Cancelled', 'Canceled'];
-const VALID_TYPES = ['QuickSale', 'DineIn'];
+const VALID_TYPES = ['QuickSale', 'DineIn', 'Delivery'];
 // Mirrors terminals.terminal_type. Whitelisted rather than interpolated so the
 // filter cannot be used to smuggle SQL through the query string.
 const VALID_TERMINAL_TYPES = ['Primary', 'Sub'];
@@ -1426,24 +1449,6 @@ function buildStagedCouponDetails(order, couponRow, entryOverride = null) {
   };
 }
 
-function serializeAppliedCouponsJson(appliedCouponsList = []) {
-  if (!Array.isArray(appliedCouponsList) || appliedCouponsList.length === 0) return null;
-  return JSON.stringify(
-    appliedCouponsList.map((e) => ({
-      coupon_id: e.coupon_id ?? e.coupon?.id ?? null,
-      coupon_name: e.coupon_name || e.coupon?.coupon_name || '',
-      coupon_code: e.coupon_code || e.coupon?.coupon_code || '',
-      coupon_type: e.coupon_type || e.coupon?.coupon_type || 'Discount',
-      discount_type: e.discount_type || e.coupon?.discount_type || 'fixed',
-      coupon_value: round2(e.coupon_value ?? e.coupon?.discount_value ?? 0),
-      quantity: Math.max(1, parseInt(e.quantity ?? 1, 10) || 1),
-      unit_discount_amount: round2(e.unit_discount_amount ?? 0),
-      actual_discount_amount: round2(e.actual_discount_amount ?? 0),
-      deduction_mode: e.deduction_mode || getDeductionMode(e.coupon_type || e.coupon?.coupon_type),
-    }))
-  );
-}
-
 function buildStagedCouponListFromValidated(order, appliedEntries = []) {
   if (!Array.isArray(appliedEntries) || appliedEntries.length === 0) return [];
   return appliedEntries.map((entry) =>
@@ -1554,6 +1559,7 @@ async function applyOrderLocationStockDelta(
   conn,
   {
     productId,
+    variationId = null,
     locationId = null,
     businessId,
     delta,
@@ -1566,6 +1572,21 @@ async function applyOrderLocationStockDelta(
   }
 ) {
   if (!productId || !delta) return null;
+  if (variationId && Number.isFinite(Number(variationId)) && Number(variationId) > 0) {
+    return applyVariationLocationStockDelta(conn, {
+      productId,
+      variationId: Number(variationId),
+      locationId,
+      businessId,
+      delta,
+      orderId,
+      terminalId,
+      userId,
+      changeType,
+      notes,
+      mode,
+    });
+  }
   const [prods] = await conn.execute(
     'SELECT id, business_id, name FROM products WHERE id = ? FOR UPDATE',
     [productId]
@@ -1808,6 +1829,7 @@ async function createOrder(req, res) {
       coupon_code = null,
       coupon_quantity = 1,
       coupons = null,
+      notes = null,
     } = req.body;
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -1856,10 +1878,16 @@ async function createOrder(req, res) {
 
       normalizedItems.push({
         product_id: prodId && !isNaN(prodId) ? prodId : null,
+        variation_id: rawItem.variation_id ? parseInt(rawItem.variation_id, 10) || null : null,
+        variation_sku: rawItem.variation_sku || null,
+        variation_barcode: rawItem.variation_barcode || null,
+        variation_label: rawItem.variation_label || null,
+        variation_options_json: rawItem.variation_options_json || null,
         product_name: prodName,
         quantity: parsedQty,
         price,
         total: itemTotal,
+        notes: rawItem.notes != null && String(rawItem.notes).trim() !== '' ? String(rawItem.notes).trim() : null,
       });
     }
 
@@ -2122,6 +2150,7 @@ async function createOrder(req, res) {
       authCustomer: req.customer,
       businessId,
       locationId: orderLocationId,
+      isGuest: Boolean(req.body?.is_guest),
     });
     const resolvedCustomerId = resolvedCustomer.customerId;
     const customerVal = resolvedCustomer.customerName;
@@ -2160,6 +2189,11 @@ async function createOrder(req, res) {
         ? taxPct
         : bizTaxCfg.fallbackTaxPercentage;
 
+    const {
+      featureState: createProductTaxState,
+      items: enrichedCalcItems,
+    } = await enrichItemsWithProductTax(conn, businessId, orderLocationId, normalizedItems);
+
     const totals = computeOrderTotals({
       subtotal: serverSubtotal,
       normalDiscountType: discountTypeVal,
@@ -2168,7 +2202,8 @@ async function createOrder(req, res) {
       taxPercentage: effectiveFallbackTaxPct,
       taxGroup: bizTaxCfg.activeTaxGroup,
       coupons: appliedCouponEntries,
-      items: normalizedItems,
+      items: enrichedCalcItems,
+      productBasedTaxEnabled: createProductTaxState.product_based_tax_enabled,
     });
 
     const subtotalVal = totals.subtotal;
@@ -2251,23 +2286,27 @@ async function createOrder(req, res) {
     // Set when this call folds into a table's already-open order, which decides
     // whether the broadcast below is order.created or order.updated.
     let existingOrderId = null;
+    let nextRevisionNumber = 1;
     const previousItemQuantities = new Map();
     let previousKitchenLines = new Map();
 
+    const orderNotesVal = notes != null && String(notes).trim() !== '' ? String(notes).trim() : null;
+
     if (typeVal === 'DineIn' && tId && statusVal === 'KitchenIn') {
       const [existingOrders] = await conn.execute(
-        `SELECT id, order_number FROM transactions WHERE table_id = ? AND order_type = 'DineIn' AND order_status = 'KitchenIn' ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        `SELECT id, order_number, COALESCE(revision_number, 1) AS revision_number FROM transactions WHERE table_id = ? AND order_type = 'DineIn' AND order_status = 'KitchenIn' ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
         [tId]
       );
       if (existingOrders.length > 0) {
         orderId = existingOrders[0].id;
         existingOrderId = orderId;
         finalOrderNum = existingOrders[0].order_number;
+        nextRevisionNumber = (parseInt(existingOrders[0].revision_number, 10) || 1) + 1;
 
         // A dine-in table's running order can be added to from any terminal, so
         // the attribution columns use COALESCE: whichever terminal opened the
         // order keeps the credit, and a later write only fills them in when
-        // they were never set.
+        // they were never set. `revision_number` & `last_terminal_*` always advance.
         await conn.execute(
           `UPDATE transactions SET
             subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
@@ -2280,11 +2319,15 @@ async function createOrder(req, res) {
             customer_id = COALESCE(?, customer_id),
             payment_method = ?,
             split_payments = ?,
+            notes = COALESCE(?, notes),
             terminal_id = COALESCE(terminal_id, ?), terminal_name = COALESCE(terminal_name, ?),
             terminal_type = COALESCE(terminal_type, ?),
             location_id = COALESCE(location_id, ?),
             user_id = COALESCE(user_id, ?), username = COALESCE(username, ?),
-            cash_shift_id = COALESCE(cash_shift_id, ?)
+            cash_shift_id = COALESCE(cash_shift_id, ?),
+            revision_number = ?,
+            last_terminal_id = ?,
+            last_terminal_name = ?
            WHERE id = ?`,
           [
             subtotalVal, discountTypeVal, discountVal, discountAmt,
@@ -2294,8 +2337,12 @@ async function createOrder(req, res) {
             appliedCouponId, appliedCouponCode, couponDiscountAmt, couponBeforeGstAmt, couponAfterGstAmt, couponDeductionMode, appliedCouponsJson,
             paxVal, paxVal,
             resolvedCustomerId, finalPaymentMethod, splitJson,
+            orderNotesVal,
             termId, termName, termType, orderLocationId, userId, userName,
             cashShiftId,
+            nextRevisionNumber,
+            termId,
+            termName,
             orderId,
           ]
         );
@@ -2305,11 +2352,14 @@ async function createOrder(req, res) {
 
         // Capture previous line item quantities to compute delta deduction
         const [oldItems] = await conn.execute(
-          'SELECT product_id, SUM(quantity) AS total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id',
+          'SELECT product_id, COALESCE(variation_id, 0) AS variation_id, SUM(quantity) AS total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id, COALESCE(variation_id, 0)',
           [orderId]
         );
         for (const row of oldItems) {
-          previousItemQuantities.set(row.product_id, parseInt(row.total_qty, 10) || 0);
+          previousItemQuantities.set(
+            `${row.product_id}:${row.variation_id || 0}`,
+            parseInt(row.total_qty, 10) || 0
+          );
         }
 
         // Clear existing items to insert updated list
@@ -2365,6 +2415,10 @@ async function createOrder(req, res) {
         username: userName,
         cash_shift_id: cashShiftId,
         order_source: orderSource,
+        notes: orderNotesVal,
+        revision_number: 1,
+        last_terminal_id: termId,
+        last_terminal_name: termName,
       });
       orderId = insertId;
     }
@@ -2378,14 +2432,21 @@ async function createOrder(req, res) {
       const resolvedMods = Array.isArray(item.resolved_modifiers) ? item.resolved_modifiers : [];
       const [insItem] = await conn.execute(
         `INSERT INTO order_items
-           (order_id, business_id, location_id, product_id, product_name, quantity, price, total, tax_breakdown,
-            product_type, base_price, modifiers_total, combo_items_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (order_id, business_id, location_id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json,
+            product_name, quantity, price, total, tax_breakdown, product_type, base_price, modifiers_total, combo_items_json, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           orderId,
           businessId,
           orderLocationId,
           item.product_id,
+          item.variation_id || null,
+          item.variation_sku || null,
+          item.variation_barcode || null,
+          item.variation_label || null,
+          typeof item.variation_options_json === 'string'
+            ? item.variation_options_json
+            : (item.variation_options_json ? JSON.stringify(item.variation_options_json) : null),
           item.product_name,
           item.quantity,
           item.price,
@@ -2395,6 +2456,7 @@ async function createOrder(req, res) {
           item.base_price != null ? item.base_price : item.price,
           item.modifiers_total != null ? item.modifiers_total : 0,
           item.combo_items_json || null,
+          item.notes || null,
         ]
       );
       const insertedItemId = insItem.insertId;
@@ -2484,21 +2546,26 @@ async function createOrder(req, res) {
       const newItemQuantities = new Map();
       for (const item of normalizedItems) {
         if (item.product_id) {
-          newItemQuantities.set(item.product_id, (newItemQuantities.get(item.product_id) || 0) + item.quantity);
+          const sKey = `${item.product_id}:${item.variation_id || 0}`;
+          newItemQuantities.set(sKey, (newItemQuantities.get(sKey) || 0) + item.quantity);
         }
       }
 
-      const allProductIds = new Set([...previousItemQuantities.keys(), ...newItemQuantities.keys()]);
+      const allStockKeys = new Set([...previousItemQuantities.keys(), ...newItemQuantities.keys()]);
 
-      for (const prodId of allProductIds) {
-        const oldQty = previousItemQuantities.get(prodId) || 0;
-        const newQty = newItemQuantities.get(prodId) || 0;
+      for (const sKey of allStockKeys) {
+        const [pidStr, vidStr] = String(sKey).split(':');
+        const prodId = parseInt(pidStr, 10);
+        const varId = parseInt(vidStr, 10) || null;
+        const oldQty = previousItemQuantities.get(sKey) || 0;
+        const newQty = newItemQuantities.get(sKey) || 0;
         const delta = newQty - oldQty; // >0 deduct stock, <0 restore stock
 
         if (delta === 0) continue;
 
         const stockUpdate = await applyOrderLocationStockDelta(conn, {
           productId: prodId,
+          variationId: varId,
           locationId: orderLocationId,
           businessId,
           delta,
@@ -2594,20 +2661,56 @@ async function createOrder(req, res) {
       }
     }
 
-    // Create or update the kitchen-display ticket (runs post-commit using db pool).
+    // Create or update the kitchen-display ticket (Dine-In completion auto-close runs strictly for DineIn).
+    let directCloseTicket = false;
+    if (typeVal === 'DineIn' && statusVal === 'Completed') {
+      const rawDirectClose = req.body?.direct_close_ticket;
+      if (rawDirectClose !== undefined && rawDirectClose !== null) {
+        directCloseTicket = rawDirectClose === true || rawDirectClose === 'true' || rawDirectClose === 1 || rawDirectClose === '1';
+      } else {
+        const kdsCfg = await getKdsAndTicketSettings(db, businessId, orderLocationId);
+        directCloseTicket = Boolean(kdsCfg.direct_close_ticket);
+      }
+    }
+
     if (typeVal === 'DineIn') {
-      await createTicketForOrder({
-        orderId,
-        orderNumber: finalOrderNum,
-        orderType: typeVal,
-        businessId,
-        locationId: orderLocationId,
-        tableId: tId,
-        tableName: tName,
-        customerName: customerVal,
-        items: normalizedItems,
-        newlyVoidItems: newlyVoidedKitchenItems,
-      });
+      if (statusVal === 'Completed' && directCloseTicket) {
+        await createTicketForOrder({
+          orderId,
+          orderNumber: finalOrderNum,
+          orderType: typeVal,
+          businessId,
+          locationId: orderLocationId,
+          tableId: tId,
+          tableName: tName,
+          customerName: customerVal,
+          notes: orderNotesVal,
+          items: normalizedItems,
+          newlyVoidItems: newlyVoidedKitchenItems,
+          targetStatus: 'Closed',
+          suppressEmit: true,
+        });
+        closeTicketsForOrderInBackground(
+          orderId,
+          businessId,
+          { order_number: finalOrderNum, order_type: typeVal, location_id: orderLocationId, table_id: tId, table_name: tName, customer_name: customerVal },
+          { isVoided: false }
+        );
+      } else {
+        await createTicketForOrder({
+          orderId,
+          orderNumber: finalOrderNum,
+          orderType: typeVal,
+          businessId,
+          locationId: orderLocationId,
+          tableId: tId,
+          tableName: tName,
+          customerName: customerVal,
+          notes: orderNotesVal,
+          items: normalizedItems,
+          newlyVoidItems: newlyVoidedKitchenItems,
+        });
+      }
     } else if (typeVal === 'QuickSale' && (statusVal === 'Completed' || statusVal === 'KitchenIn')) {
       await createTicketForOrder({
         orderId,
@@ -2618,7 +2721,10 @@ async function createOrder(req, res) {
         tableId: null,
         tableName: null,
         customerName: customerVal,
+        notes: orderNotesVal,
         items: normalizedItems,
+        targetStatus: 'KitchenIn',
+        suppressEmit: false,
       });
     }
 
@@ -2633,6 +2739,7 @@ async function createOrder(req, res) {
         terminal_id: termId,
         terminal_name: termName,
         terminal_type: termType,
+        revision_number: nextRevisionNumber,
         order_source: orderSource,
         print_receipt: terminal ? (terminal.print_receipt === 1 || terminal.print_receipt === true) : true,
         user_id: userId,
@@ -2708,6 +2815,7 @@ async function createOrder(req, res) {
       terminal_id: termId,
       terminal_name: termName,
       terminal_type: termType,
+      revision_number: nextRevisionNumber,
       customer_id: resolvedCustomerId,
       customer_name: customerVal,
       customer_phone: customerPhoneVal,
@@ -2826,9 +2934,9 @@ async function getOrders(req, res) {
     let fromClause;
     const fromParams = [];
     if (status === 'ongoing' || status === 'Pending' || status === 'KitchenIn') {
-      fromClause = 'FROM transactions o LEFT JOIN customers c ON o.customer_id = c.id';
+      fromClause = 'FROM transactions o LEFT JOIN customers c ON o.customer_id = c.id LEFT JOIN delivery_partners dp ON o.delivery_partner_id = dp.id';
     } else if (status === 'Completed' || status === 'Cancelled' || status === 'Canceled') {
-      fromClause = 'FROM orders o LEFT JOIN customers c ON o.customer_id = c.id';
+      fromClause = 'FROM orders o LEFT JOIN customers c ON o.customer_id = c.id LEFT JOIN delivery_partners dp ON o.delivery_partner_id = dp.id';
     } else {
       const reqBizCheck = business_id || req.query.businessId;
       const preBizId = (req.user && req.user.business_id)
@@ -2853,10 +2961,11 @@ async function getOrders(req, res) {
 
       const ordSubWhere = ` WHERE ${ordConds.join(' AND ')}`;
       const txSubWhere = ` WHERE ${txConds.join(' AND ')}`;
-      fromClause = `FROM (SELECT * FROM orders${ordSubWhere} UNION ALL SELECT t.* FROM transactions t${txSubWhere}) o LEFT JOIN customers c ON o.customer_id = c.id`;
+      fromClause = `FROM (SELECT * FROM orders${ordSubWhere} UNION ALL SELECT t.* FROM transactions t${txSubWhere}) o LEFT JOIN customers c ON o.customer_id = c.id LEFT JOIN delivery_partners dp ON o.delivery_partner_id = dp.id`;
     }
 
-    let sql = `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points
+    let sql = `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points,
+                 dp.name AS delivery_partner_name, dp.phone AS delivery_partner_phone
                  ${fromClause}`;
     let countSql = `SELECT COUNT(*) as total ${fromClause}`;
     const whereClauses = [outerLocFilter.clause];
@@ -3649,15 +3758,40 @@ async function updateOrderStatus(req, res) {
             };
           }
         }
+        const {
+          featureState: updateProductTaxState,
+          items: enrichedUpdateItems,
+        } = hasItems
+          ? await enrichItemsWithProductTax(conn, orderBusinessId, orderLocationId, itemCalcInputs, {
+              existingItemSnapshotsByKey: new Map(
+                orderItemRows.map((oi) => [Number(oi.id), oi.tax_breakdown])
+              ),
+            })
+          : { featureState: { product_based_tax_enabled: false }, items: [] };
+        const hasPreservedProductWise = enrichedUpdateItems.some((it) => it.product_tax_enabled);
+        let fallbackPctForCalc = nextTaxPct;
+        if (hasPreservedProductWise || updateProductTaxState.product_based_tax_enabled) {
+          const prevOrdBreakdown = parseJsonField(orderRow.tax_breakdown, []);
+          const prevOverallComp = Array.isArray(prevOrdBreakdown)
+            ? prevOrdBreakdown.find((c) => c && c.tax_source === 'overall')
+            : null;
+          if (prevOverallComp && Number.isFinite(Number(prevOverallComp.percentage))) {
+            fallbackPctForCalc = Number(prevOverallComp.percentage);
+          } else {
+            fallbackPctForCalc = updateBizTaxCfg.fallbackTaxPercentage;
+          }
+        }
         const totals = computeOrderTotals({
           subtotal: effectiveSubtotal,
           normalDiscountType: nextDiscountType,
           normalDiscountValue: nextDiscountValue,
           normalDiscountAmountOverride: nextDiscountAmount,
-          taxPercentage: nextTaxPct,
+          taxPercentage: fallbackPctForCalc,
           taxGroup: taxGroupForCalc,
           coupons: appliedCouponEntries,
-          items: hasItems ? itemCalcInputs : null,
+          items: hasItems ? enrichedUpdateItems : null,
+          productBasedTaxEnabled:
+            updateProductTaxState.product_based_tax_enabled || hasPreservedProductWise,
         });
         nextSubtotal = totals.subtotal;
         nextDiscountAmount = totals.normal_discount_amount;
@@ -3736,6 +3870,7 @@ async function updateOrderStatus(req, res) {
         customerPhone: req.body?.customer_phone,
         businessId: orderBusinessId,
         locationId: orderLocationId,
+        isGuest: Boolean(req.body?.is_guest),
       });
       resolvedUpdateCustomerId = resolvedCustomer.customerId;
     }
@@ -3839,6 +3974,9 @@ async function updateOrderStatus(req, res) {
         terminal_type: orderRow.terminal_type ?? (actingTermOnUpdate?.terminal_type ?? null),
         user_id: orderRow.user_id ?? (req.user?.id ?? null),
         username: orderRow.username ?? (req.user?.username ?? null),
+        revision_number: (parseInt(orderRow.revision_number, 10) || 1) + 1,
+        last_terminal_id: actingTermOnUpdate?.id ?? reqTermIdParsed ?? orderRow.last_terminal_id ?? null,
+        last_terminal_name: actingTermOnUpdate?.terminal_name ?? orderRow.last_terminal_name ?? null,
       });
     } else {
       await conn.execute(
@@ -3875,7 +4013,10 @@ async function updateOrderStatus(req, res) {
                 applied_coupons_json = ?,
                 terminal_id = COALESCE(terminal_id, ?),
                 terminal_name = COALESCE(terminal_name, ?),
-                terminal_type = COALESCE(terminal_type, ?)
+                terminal_type = COALESCE(terminal_type, ?),
+                revision_number = COALESCE(revision_number, 1) + 1,
+                last_terminal_id = COALESCE(?, last_terminal_id),
+                last_terminal_name = COALESCE(?, last_terminal_name)
           WHERE id = ?`,
         [
           order_status,
@@ -3912,6 +4053,8 @@ async function updateOrderStatus(req, res) {
           actingTermOnUpdate?.id ?? null,
           actingTermOnUpdate?.terminal_name ?? null,
           actingTermOnUpdate?.terminal_type ?? null,
+          actingTermOnUpdate?.id ?? reqTermIdParsed ?? null,
+          actingTermOnUpdate?.terminal_name ?? null,
           orderIdNum,
         ]
       );
@@ -3983,16 +4126,18 @@ async function updateOrderStatus(req, res) {
     const stockUpdatesOnStatusChange = [];
     if (order_status === 'Cancelled' && orderRow.order_status !== 'Cancelled') {
       const [orderItemRows] = await conn.execute(
-        'SELECT product_id, SUM(quantity) as total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id',
+        'SELECT product_id, COALESCE(variation_id, 0) AS variation_id, SUM(quantity) as total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id, COALESCE(variation_id, 0)',
         [orderIdNum]
       );
       for (const item of orderItemRows) {
         const prodId = item.product_id;
+        const varId = parseInt(item.variation_id, 10) || null;
         const qtyToRestore = parseInt(item.total_qty, 10) || 0;
         if (qtyToRestore <= 0) continue;
 
         const stockUpdate = await applyOrderLocationStockDelta(conn, {
           productId: prodId,
+          variationId: varId,
           locationId: orderLocationId,
           businessId: orderBusinessId,
           delta: -qtyToRestore,
@@ -4101,9 +4246,49 @@ async function updateOrderStatus(req, res) {
           }
         }
 
-        // When any QuickSale order transitions to KitchenIn or Completed, create its
-        // kitchen-display ticket if one does not exist yet.
-        if (order_status === 'KitchenIn' || order_status === 'Completed') {
+        // When any QuickSale order transitions to KitchenIn or Completed, keep existing
+        // ticket creation completely unchanged.
+        // When a Dine-In order reaches Completed and `direct_close_ticket` ("Close
+        // Kitchen Ticket When Order Is Completed") is ON, close its kitchen tickets
+        // automatically in the background (exact same behavior as manual Close Ticket).
+        if (order_status === 'Completed') {
+          if (ord.order_type === 'DineIn') {
+            const rawDirectClose = req.body?.direct_close_ticket;
+            let directCloseTicket = true;
+            if (rawDirectClose !== undefined && rawDirectClose !== null) {
+              directCloseTicket = rawDirectClose === true || rawDirectClose === 'true' || rawDirectClose === 1 || rawDirectClose === '1';
+            } else {
+              const kdsCfg = await getKdsAndTicketSettings(db, orderBusinessId, orderLocationId);
+              directCloseTicket = Boolean(kdsCfg.direct_close_ticket);
+            }
+            if (directCloseTicket) {
+              closeTicketsForOrderInBackground(orderIdNum, bId, ord, { isVoided: false });
+            }
+          } else {
+            const [ticketCheck] = await db.execute(
+              'SELECT id FROM kitchen_tickets WHERE order_id = ?',
+              [orderIdNum]
+            );
+            if (ticketCheck.length === 0) {
+              const [orderItems] = await db.execute(
+                'SELECT * FROM order_items WHERE order_id = ?',
+                [orderIdNum]
+              );
+              await createTicketForOrder({
+                orderId: orderIdNum,
+                orderNumber: ord.order_number,
+                orderType: ord.order_type,
+                businessId: ord.business_id,
+                locationId: ord.location_id ?? orderLocationId,
+                tableId: ord.table_id,
+                tableName: ord.table_name,
+                customerName: ord.customer_name,
+                notes: ord.notes || null,
+                items: orderItems,
+              });
+            }
+          }
+        } else if (order_status === 'KitchenIn') {
           if (ord.order_type !== 'DineIn') {
             const [ticketCheck] = await db.execute(
               'SELECT id FROM kitchen_tickets WHERE order_id = ?',
@@ -4123,6 +4308,7 @@ async function updateOrderStatus(req, res) {
                 tableId: ord.table_id,
                 tableName: ord.table_name,
                 customerName: ord.customer_name,
+                notes: ord.notes || null,
                 items: orderItems,
               });
             }
@@ -4764,9 +4950,11 @@ async function getOrderById(req, res) {
     );
     if (rows.length === 0) {
       [rows] = await db.execute(
-        `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points
+        `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points,
+                dp.name AS delivery_partner_name, dp.phone AS delivery_partner_phone
            FROM orders o
            LEFT JOIN customers c ON o.customer_id = c.id
+           LEFT JOIN delivery_partners dp ON o.delivery_partner_id = dp.id
           WHERE o.id = ? AND o.business_id = ? AND ${locFilter.clause}`,
         [id, businessId, ...locFilter.params]
       );
@@ -5098,6 +5286,11 @@ async function appendItemsToTableOrder(req, res) {
       const price = round2(parseFloat(newItem.price) || 0);
       return {
         product_id: prodId && !isNaN(prodId) ? prodId : null,
+        variation_id: newItem.variation_id ? parseInt(newItem.variation_id, 10) || null : null,
+        variation_sku: newItem.variation_sku || null,
+        variation_barcode: newItem.variation_barcode || null,
+        variation_label: newItem.variation_label || null,
+        variation_options_json: newItem.variation_options_json || null,
         product_name: prodName,
         quantity: qty,
         price,
@@ -5119,9 +5312,10 @@ async function appendItemsToTableOrder(req, res) {
       });
     }
 
-    // Merge new items into existing items (matching price so modified variants do not collide)
+    // Merge new items into existing items (matching price & variation so variants do not collide)
     for (const newItem of normalizedAppendItems) {
       const prodId = newItem.product_id;
+      const varId = newItem.variation_id || null;
       const prodName = newItem.product_name;
       const qty = newItem.quantity;
       const price = newItem.price;
@@ -5130,6 +5324,7 @@ async function appendItemsToTableOrder(req, res) {
       const matchIndex = existingItems.findIndex(
         (ei) =>
           (ei.product_id === prodId || (ei.product_id == null && prodId == null)) &&
+          ((ei.variation_id || null) === varId) &&
           ei.product_name === prodName &&
           Math.abs((parseFloat(ei.price) || 0) - price) < 0.005
       );
@@ -5154,14 +5349,21 @@ async function appendItemsToTableOrder(req, res) {
       } else {
         const [insertRes] = await db.execute(
           `INSERT INTO order_items
-                 (order_id, business_id, location_id, product_id, product_name, quantity, price, total,
-                  product_type, base_price, modifiers_total, combo_items_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 (order_id, business_id, location_id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json,
+                  product_name, quantity, price, total, product_type, base_price, modifiers_total, combo_items_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             orderId,
             bId,
             orderLocationId,
             prodId,
+            varId,
+            newItem.variation_sku || null,
+            newItem.variation_barcode || null,
+            newItem.variation_label || null,
+            typeof newItem.variation_options_json === 'string'
+              ? newItem.variation_options_json
+              : (newItem.variation_options_json ? JSON.stringify(newItem.variation_options_json) : null),
             prodName,
             qty,
             price,
@@ -5185,6 +5387,10 @@ async function appendItemsToTableOrder(req, res) {
           id: insertRes.insertId,
           order_id: orderId,
           product_id: prodId,
+          variation_id: varId,
+          variation_sku: newItem.variation_sku || null,
+          variation_barcode: newItem.variation_barcode || null,
+          variation_label: newItem.variation_label || null,
           product_name: prodName,
           quantity: qty,
           price,
@@ -5203,6 +5409,7 @@ async function appendItemsToTableOrder(req, res) {
       quantity: it.quantity,
       price: it.price,
       total: it.total,
+      tax_breakdown: it.tax_breakdown,
     }));
 
     // Recalculate order totals cleanly with existing normal discount & staged coupon
@@ -5265,6 +5472,16 @@ async function appendItemsToTableOrder(req, res) {
       }
     }
 
+    const {
+      featureState: appendProductTaxState,
+      items: enrichedAppendItems,
+    } = await enrichItemsWithProductTax(db, bId, orderLocationId, calcAppendItems, {
+      existingItemSnapshotsByKey: new Map(
+        existingItems.filter((ei) => ei.id).map((ei) => [Number(ei.id), ei.tax_breakdown])
+      ),
+    });
+    const appendHasProductWise = enrichedAppendItems.some((it) => it.product_tax_enabled);
+
     const totals = computeOrderTotals({
       subtotal: newSubtotal,
       normalDiscountType: discountTypeVal,
@@ -5273,7 +5490,9 @@ async function appendItemsToTableOrder(req, res) {
       taxPercentage: taxPct,
       taxGroup: appendBizTaxCfg.activeTaxGroup,
       coupons: appliedEntries,
-      items: calcAppendItems,
+      items: enrichedAppendItems,
+      productBasedTaxEnabled:
+        appendProductTaxState.product_based_tax_enabled || appendHasProductWise,
     });
     const appendPrimaryCoupon = appliedEntries[0]?.coupon || null;
     const appendAppliedCouponsJson = serializeAppliedCouponsJson(totals.applied_coupons);
@@ -5329,6 +5548,7 @@ async function appendItemsToTableOrder(req, res) {
         authCustomer: req.customer,
         businessId: bId,
         locationId: orderLocationId,
+        isGuest: Boolean(req.body?.is_guest),
       });
       resolvedAppendCustomerId = resolvedCust.customerId || resolvedAppendCustomerId;
       customerVal = resolvedCust.customerName || customerVal;
@@ -5364,7 +5584,10 @@ async function appendItemsToTableOrder(req, res) {
         business_id = COALESCE(NULLIF(business_id, ''), ?),
         location_id = COALESCE(location_id, ?),
         order_source = 'Smart Ordering',
-        order_status = 'KitchenIn'
+        order_status = 'KitchenIn',
+        revision_number = COALESCE(revision_number, 1) + 1,
+        last_terminal_id = NULL,
+        last_terminal_name = 'Smart Ordering'
        WHERE id = ?`,
       [
         newSubtotal,
@@ -5554,9 +5777,11 @@ async function getRefundableOrder(req, res) {
 
     const locFilter = buildLocationFilterSql('o.location_id', req);
     const [orderRows] = await db.execute(
-      `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points
+      `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points,
+              dp.name AS delivery_partner_name, dp.phone AS delivery_partner_phone
              FROM orders o
              LEFT JOIN customers c ON o.customer_id = c.id
+             LEFT JOIN delivery_partners dp ON o.delivery_partner_id = dp.id
             WHERE o.id = ? AND o.business_id = ? AND ${locFilter.clause}`,
       [orderId, businessId, ...locFilter.params]
     );
@@ -5576,7 +5801,7 @@ async function getRefundableOrder(req, res) {
     order.split_payments = parsedOrderSplit.length > 0 ? parsedOrderSplit : null;
 
     const [items] = await db.execute(
-      'SELECT id, order_id, product_id, product_name, quantity, COALESCE(refunded_quantity, 0) AS refunded_quantity, price, total, tax_breakdown, COALESCE(refunded_tax_amount, 0) AS refunded_tax_amount, refunded_tax_breakdown FROM order_items WHERE order_id = ?',
+      'SELECT id, order_id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json, product_name, quantity, COALESCE(refunded_quantity, 0) AS refunded_quantity, price, total, tax_breakdown, COALESCE(refunded_tax_amount, 0) AS refunded_tax_amount, refunded_tax_breakdown FROM order_items WHERE order_id = ?',
       [orderId]
     );
 
@@ -5820,7 +6045,8 @@ async function processRefund(req, res) {
 
     // 2. Lock item rows
     const [dbItems] = await conn.execute(
-      `SELECT id, order_id, product_id, product_name, quantity,
+      `SELECT id, order_id, product_id, variation_id, variation_sku, variation_barcode, variation_label,
+                  product_name, quantity,
                   COALESCE(refunded_quantity, 0) AS refunded_quantity,
                   price, total, tax_breakdown,
                   COALESCE(refunded_tax_amount, 0) AS refunded_tax_amount,
@@ -6094,6 +6320,9 @@ async function processRefund(req, res) {
       refundedLines.push({
         order_item_id: orderItem.id,
         product_id: orderItem.product_id,
+        variation_id: orderItem.variation_id || null,
+        variation_sku: orderItem.variation_sku || null,
+        variation_label: orderItem.variation_label || null,
         product_name: orderItem.product_name,
         product_type: orderItem.product_type || 'normal',
         base_price: orderItem.base_price != null ? Number(orderItem.base_price) : price,
@@ -6218,29 +6447,25 @@ async function processRefund(req, res) {
       const mergedItemTaxMap = new Map();
       if (Array.isArray(prevRefTaxArr)) {
         for (const prevT of prevRefTaxArr) {
-          const tk =
-            prevT.tax_id != null
-              ? `id:${prevT.tax_id}`
-              : `name:${String(prevT.name || 'Tax').trim().toLowerCase()}:${Number(prevT.percentage) || 0}`;
+          const tk = taxComponentKey(prevT);
           mergedItemTaxMap.set(tk, {
             tax_id: prevT.tax_id ?? null,
             name: String(prevT.name || 'Tax').trim(),
             percentage: Number(prevT.percentage) || 0,
             tax_amount: round2(Number(prevT.tax_amount) || 0),
+            ...(prevT.tax_source ? { tax_source: prevT.tax_source } : {}),
           });
         }
       }
       for (const curT of item_tax_breakdown || []) {
-        const tk =
-          curT.tax_id != null
-            ? `id:${curT.tax_id}`
-            : `name:${String(curT.name || 'Tax').trim().toLowerCase()}:${Number(curT.percentage) || 0}`;
+        const tk = taxComponentKey(curT);
         if (!mergedItemTaxMap.has(tk)) {
           mergedItemTaxMap.set(tk, {
             tax_id: curT.tax_id ?? null,
             name: String(curT.name || 'Tax').trim(),
             percentage: Number(curT.percentage) || 0,
             tax_amount: 0,
+            ...(curT.tax_source ? { tax_source: curT.tax_source } : {}),
           });
         }
         const ex = mergedItemTaxMap.get(tk);
@@ -6303,6 +6528,7 @@ async function processRefund(req, res) {
           const prodId = itemRow.product_id;
           const stockUpdate = await applyOrderLocationStockDelta(conn, {
             productId: prodId,
+            variationId: itemRow.variation_id || null,
             locationId: refundLocationId,
             businessId,
             delta: -refund_quantity,
@@ -6484,6 +6710,17 @@ module.exports = {
   processRefund,
   getOrderRefunds,
   resolveCustomerRecord,
+  resolveOrderLocation,
+  resolvePaymentMethod,
+  resolveTerminal,
+  findOpenCashShiftId,
+  validateOrderPayments,
+  recordOrderPayments,
+  applyOrderPointsOnCompletion,
+  applyOrderLocationStockDelta,
+  redeemAndSnapshotCoupons,
+  shouldRunOrderCommission,
+  generateOrderNumber,
   itemKeyFor,
   computeKitchenDelta,
   stripOrderCommissionFields,

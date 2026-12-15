@@ -80,6 +80,38 @@
   var orderTypeDynamicCard = document.getElementById('order-type-dynamic-card');
   var orderTypeStaticCard = document.getElementById('order-type-static-card');
   var qrOrderTypeBadge = document.getElementById('qr-order-type-badge');
+  var guestLoginToggleInput = document.getElementById('guest-login-toggle-input');
+  var guestLoginStatusBadge = document.getElementById('guest-login-status-badge');
+
+  function updateGuestLoginUI(enabled) {
+    var isEnabled = enabled !== false && enabled !== 'false' && enabled !== 0 && enabled !== '0';
+    if (guestLoginToggleInput) guestLoginToggleInput.checked = isEnabled;
+    if (guestLoginStatusBadge) {
+      guestLoginStatusBadge.textContent = isEnabled ? 'Enabled' : 'Disabled';
+      guestLoginStatusBadge.style.background = isEnabled ? '#dcfce7' : '#f1f5f9';
+      guestLoginStatusBadge.style.color = isEnabled ? '#166534' : '#475569';
+    }
+  }
+
+  if (guestLoginToggleInput) {
+    guestLoginToggleInput.addEventListener('change', function () {
+      var nextVal = Boolean(guestLoginToggleInput.checked);
+      updateGuestLoginUI(nextVal);
+      var bizQuery = user.business_id ? '?business_id=' + encodeURIComponent(user.business_id) : '';
+      Portal.Api.post('/api/smart-order/config' + bizQuery, {
+        business_id: user.business_id,
+        guest_login_enabled: nextVal,
+      })
+        .then(function (res) {
+          toast('Guest Login ' + (nextVal ? 'enabled' : 'disabled') + ' for this business.', 'success');
+          if (res && res.config) applyConfigValues(res.config);
+        })
+        .catch(function (err) {
+          updateGuestLoginUI(!nextVal);
+          toast(err.message || 'Failed to update Guest Login setting.', 'error');
+        });
+    });
+  }
 
   function normalizeQrOrderType(val) {
     if (val === 1 || val === '1' || val === true || String(val).trim().toLowerCase() === 'static') {
@@ -355,6 +387,7 @@
 
     updateLayoutUI('layout_1');
     updateQrOrderTypeUI(0);
+    updateGuestLoginUI(true);
     updateLivePreview();
     toast('Reset to default values. Click "Save Configuration" to persist.');
   });
@@ -367,8 +400,9 @@
     var color1 = color1Hex.value.trim() || '#111827';
     var heading2 = heading2Input.value.trim() || 'Great Mood';
     var color2 = color2Hex.value.trim() || '#16a34a';
-    var productLayout = layout2Radio && layout2Radio.checked ? 'layout_2' : 'layout_1';
-    var orderType = (orderTypeStaticRadio && orderTypeStaticRadio.checked) ? 1 : 0;
+      var productLayout = layout2Radio && layout2Radio.checked ? 'layout_2' : 'layout_1';
+      var orderType = (orderTypeStaticRadio && orderTypeStaticRadio.checked) ? 1 : 0;
+      var guestLoginEnabled = guestLoginToggleInput ? Boolean(guestLoginToggleInput.checked) : true;
 
     if (!isValidHex(color1)) {
       toast('Please enter a valid hex color code for Heading 1 (e.g. #111827)', 'error');
@@ -395,6 +429,7 @@
         color_2: color2,
         product_layout: productLayout,
         order_type: orderType,
+        guest_login_enabled: guestLoginEnabled,
       })
         .then(function (res) {
           toast(res.message || 'Smart Ordering configuration saved successfully.', 'success');
@@ -439,6 +474,7 @@
 
       var rawOrderType = cfg.order_type !== undefined ? cfg.order_type : cfg.qr_order_type;
       updateQrOrderTypeUI(normalizeQrOrderType(rawOrderType));
+      updateGuestLoginUI(cfg.guest_login_enabled !== false);
 
       updateLivePreview();
     }

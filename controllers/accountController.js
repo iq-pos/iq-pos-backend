@@ -8,6 +8,7 @@ const {
 const { toDateString, isExpired, daysRemaining } = require('../utils/license');
 const { passwordFingerprint } = require('./authController');
 const { deactivateSalesCommissionConfig } = require('../services/commissionService');
+const { deactivateProductBasedTaxSetting } = require('../utils/taxHelper');
 const {
   resolveWriteLocationIds,
   getDefaultLocationForBusiness,
@@ -25,6 +26,7 @@ const MODULE_KEYS = [
   'module_stock_management',
   'module_smart_ordering',
   'module_sales_commission',
+  'module_product_tax',
 ];
 
 function extractModuleFlags(row) {
@@ -38,6 +40,7 @@ function extractModuleFlags(row) {
     module_stock_management: Boolean(row?.module_stock_management),
     module_smart_ordering: Boolean(row?.module_smart_ordering),
     module_sales_commission: Boolean(row?.module_sales_commission),
+    module_product_tax: Boolean(row?.module_product_tax),
   };
 }
 
@@ -78,7 +81,8 @@ async function resolveAccountLocation(req, businessId) {
                 COALESCE(module_email_configuration, 0) AS module_email_configuration,
                 COALESCE(module_stock_management, 0) AS module_stock_management,
                 COALESCE(module_smart_ordering, 0) AS module_smart_ordering,
-                COALESCE(module_sales_commission, 0) AS module_sales_commission
+                COALESCE(module_sales_commission, 0) AS module_sales_commission,
+                COALESCE(module_product_tax, 0) AS module_product_tax
            FROM locations
           WHERE id = ? AND business_id = ?
           LIMIT 1`,
@@ -558,7 +562,8 @@ async function updateBusinessModules(req, res) {
               COALESCE(module_email_configuration, 0) AS module_email_configuration,
               COALESCE(module_stock_management, 0) AS module_stock_management,
               COALESCE(module_smart_ordering, 0) AS module_smart_ordering,
-              COALESCE(module_sales_commission, 0) AS module_sales_commission
+              COALESCE(module_sales_commission, 0) AS module_sales_commission,
+              COALESCE(module_product_tax, 0) AS module_product_tax
          FROM locations
         WHERE id = ? AND business_id = ?
         LIMIT 1`,
@@ -585,6 +590,7 @@ async function updateBusinessModules(req, res) {
     const stock = superAdmin.module_stock_management && toBool(req.body.module_stock_management) ? 1 : 0;
     const smartOrdering = superAdmin.module_smart_ordering && toBool(req.body.module_smart_ordering) ? 1 : 0;
     const salesCommission = superAdmin.module_sales_commission && toBool(req.body.module_sales_commission) ? 1 : 0;
+    const productTax = superAdmin.module_product_tax && toBool(req.body.module_product_tax) ? 1 : 0;
 
     // 2. Upsert into pos_modules (unique business_id + location_id)
     await db.execute(
@@ -599,8 +605,9 @@ async function updateBusinessModules(req, res) {
         module_email_configuration,
         module_stock_management,
         module_smart_ordering,
-        module_sales_commission
-      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+        module_sales_commission,
+        module_product_tax
+      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         module_dine_in = VALUES(module_dine_in),
         module_quick_sale = 1,
@@ -611,8 +618,9 @@ async function updateBusinessModules(req, res) {
         module_stock_management = VALUES(module_stock_management),
         module_smart_ordering = VALUES(module_smart_ordering),
         module_sales_commission = VALUES(module_sales_commission),
+        module_product_tax = VALUES(module_product_tax),
         updated_at = CURRENT_TIMESTAMP`,
-      [bizId, targetLocationId, dineIn, analytics, printers, barcode, emailConfig, stock, smartOrdering, salesCommission]
+      [bizId, targetLocationId, dineIn, analytics, printers, barcode, emailConfig, stock, smartOrdering, salesCommission, productTax]
     );
 
     const customerSelections = {
@@ -625,6 +633,7 @@ async function updateBusinessModules(req, res) {
       module_stock_management: Boolean(stock),
       module_smart_ordering: Boolean(smartOrdering),
       module_sales_commission: Boolean(salesCommission),
+      module_product_tax: Boolean(productTax),
     };
 
     const effectiveModules = combineEffectiveModules(superAdmin, customerSelections);
@@ -632,6 +641,9 @@ async function updateBusinessModules(req, res) {
     // When Sales Commission module is turned off effectively, turn OFF Sales Commission config for that location too
     if (!effectiveModules.module_sales_commission) {
       await deactivateSalesCommissionConfig(db, bizId, targetLocationId);
+    }
+    if (!effectiveModules.module_product_tax) {
+      await deactivateProductBasedTaxSetting(db, bizId, targetLocationId);
     }
 
     return res.status(200).json({

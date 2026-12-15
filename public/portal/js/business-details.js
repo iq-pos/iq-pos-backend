@@ -69,6 +69,12 @@
       desc: 'Staff sales commission dashboard, rule groups, and automated order commission tracking.',
       locked: false,
     },
+    {
+      key: 'module_product_tax',
+      name: 'Product-Based Tax',
+      desc: 'Per-product tax rules alongside Global Tax Group or Overall Tax.',
+      locked: false,
+    },
   ];
 
   var currentData = null;

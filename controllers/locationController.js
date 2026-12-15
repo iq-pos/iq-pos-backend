@@ -48,6 +48,7 @@ function formatLocationRow(row, counts = {}) {
     module_stock_management: Boolean(row.module_stock_management),
     module_smart_ordering: Boolean(row.module_smart_ordering),
     module_sales_commission: Boolean(row.module_sales_commission),
+    module_product_tax: Boolean(row.module_product_tax),
     terminals_count: Number(c.terminals_count || 0),
     tables_count: Number(c.tables_count || 0),
     staff_count: Number(c.staff_count || 0),
@@ -234,8 +235,8 @@ async function createLocation(req, res) {
           expiration_date, renewal_date, renewal_status,
           module_dine_in, module_quick_sale, module_analytics_dashboard,
           module_printers, module_barcode, module_email_configuration,
-          module_stock_management, module_smart_ordering, module_sales_commission)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0)`,
+          module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)`,
       [
         businessId,
         locationCode,
@@ -578,6 +579,7 @@ async function deleteLocation(req, res) {
     const refChecks = [
       ['orders', 'sales orders'],
       ['transactions', 'active transactions'],
+      ['delivery_orders', 'delivery orders'],
       ['cash_shifts', 'cash shifts'],
       ['terminals', 'terminals'],
       ['floors', 'floors'],
@@ -610,8 +612,10 @@ async function deleteLocation(req, res) {
       'tax_group_locations',
       'printer_group_locations',
       'user_locations',
-      'customer_locations',
       'smart_order_image_locations',
+      'delivery_partners',
+      'delivery_configurations',
+      'delivery_banners',
       'settings',
       'pos_modules',
       'sales_commission_configs',

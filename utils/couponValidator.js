@@ -87,11 +87,114 @@ function allocateProportionalPaise(targetAmount, weights = []) {
   return floors.map((p) => round2(p / 100));
 }
 
+function isProductTaxFlagTrue(raw) {
+  if (raw === true || raw === 1) return true;
+  if (typeof raw === 'string') {
+    const s = raw.trim().toLowerCase();
+    return s === '1' || s === 'true' || s === 'yes';
+  }
+  return false;
+}
+
+function resolveItemProductTaxComponents(it) {
+  const preResolved =
+    Array.isArray(it?.product_tax_components) && it.product_tax_components.length > 0
+      ? it.product_tax_components
+      : Array.isArray(it?.resolved_components) && it.resolved_components.length > 0
+        ? it.resolved_components
+        : Array.isArray(it?.tax_components) && it.tax_components.length > 0
+          ? it.tax_components
+          : null;
+
+  if (preResolved) {
+    return preResolved.map((c) => {
+      const rawTid = c?.tax_id ?? c?.id;
+      const tid =
+        rawTid !== undefined && rawTid !== null && String(rawTid).trim() !== '' && Number(rawTid) > 0
+          ? parseInt(rawTid, 10)
+          : null;
+      const pct = roundPct(Math.max(0, Number(c?.percentage) || 0));
+      const name = String(c?.name || (pct === 0 ? 'Exempt (0%)' : 'Product Tax')).trim();
+      return {
+        tax_id: tid,
+        name,
+        percentage: pct,
+        product_tax_type: c?.product_tax_type || it?.product_tax_type || (tid ? 'tax' : 'custom'),
+        tax_group_id: c?.tax_group_id ?? it?.product_tax_group_id ?? null,
+        tax_group_name: c?.tax_group_name ?? it?.product_tax_name ?? null,
+      };
+    });
+  }
+
+  const rawType = String(it?.product_tax_type || 'custom').trim() || 'custom';
+  const typeLower = rawType.toLowerCase();
+
+  if (
+    typeLower === 'tax_group' &&
+    it?.product_tax_group &&
+    Array.isArray(it.product_tax_group.taxes)
+  ) {
+    const grp = it.product_tax_group;
+    const grpTaxes = grp.taxes.filter(
+      (t) => t && String(t.status || 'Active').trim().toLowerCase() !== 'inactive'
+    );
+    if (grpTaxes.length > 0) {
+      return grpTaxes.map((t) => {
+        const rawTid = t.tax_id ?? t.id;
+        const tid =
+          rawTid !== undefined && rawTid !== null && String(rawTid).trim() !== '' && Number(rawTid) > 0
+            ? parseInt(rawTid, 10)
+            : null;
+        const pct = roundPct(Math.max(0, Number(t.percentage) || 0));
+        return {
+          tax_id: tid,
+          name: String(t.name || 'Tax').trim() || 'Tax',
+          percentage: pct,
+          product_tax_type: 'tax_group',
+          tax_group_id: grp.id ? parseInt(grp.id, 10) : (it.product_tax_group_id ?? null),
+          tax_group_name: grp.name || it.product_tax_name || null,
+        };
+      });
+    }
+    return [
+      {
+        tax_id: null,
+        name: String(grp.name || it?.product_tax_name || 'Tax Group').trim(),
+        percentage: 0,
+        product_tax_type: 'tax_group',
+        tax_group_id: grp.id ? parseInt(grp.id, 10) : (it.product_tax_group_id ?? null),
+        tax_group_name: grp.name || it?.product_tax_name || null,
+      },
+    ];
+  }
+
+  const pct = roundPct(Math.max(0, Number(it?.product_tax_percentage) || 0));
+  const rawTid = it?.product_tax_id;
+  const taxId =
+    typeLower === 'tax' && rawTid !== undefined && rawTid !== null && Number(rawTid) > 0
+      ? parseInt(rawTid, 10)
+      : null;
+  const fallbackDefaultName =
+    pct === 0 && typeLower === 'custom' ? 'Exempt (0%)' : 'Product Tax';
+  const name = String(it?.product_tax_name || fallbackDefaultName).trim() || fallbackDefaultName;
+  return [
+    {
+      tax_id: taxId,
+      name,
+      percentage: pct,
+      product_tax_type: rawType,
+      tax_group_id: null,
+      tax_group_name: null,
+    },
+  ];
+}
+
 function computeMultiTaxBreakdown({
   items = null,
   taxableSubtotal = 0,
   fallbackTaxPercentage = 0,
   taxGroup = null,
+  productBasedTaxEnabled = undefined,
 }) {
   const tSub = round2(Math.max(0, Number(taxableSubtotal) || 0));
   const tPct = roundPct(Math.max(0, Number(fallbackTaxPercentage) || 0));
@@ -142,61 +245,242 @@ function computeMultiTaxBreakdown({
     });
   }
 
-  let totalTaxPaise = 0;
-  const taxBreakdown = [];
-  for (const comp of compList) {
-    const compTaxAmount = round2(tSub * (comp.percentage / 100));
-    totalTaxPaise += Math.round(compTaxAmount * 100);
-    taxBreakdown.push({
-      tax_id: comp.tax_id,
-      name: comp.name,
-      percentage: comp.percentage,
-      taxable_amount: tSub,
-      tax_amount: compTaxAmount,
-      ...(comp.is_default ? { is_default: true } : {}),
-    });
+  const allowProductTax = productBasedTaxEnabled !== false;
+  const hasAnyProductWiseItem =
+    allowProductTax &&
+    Array.isArray(items) &&
+    items.some((it) => isProductTaxFlagTrue(it?.product_tax_enabled));
+
+  if (!hasAnyProductWiseItem) {
+    let totalTaxPaise = 0;
+    const taxBreakdown = [];
+    for (const comp of compList) {
+      const compTaxAmount = round2(tSub * (comp.percentage / 100));
+      totalTaxPaise += Math.round(compTaxAmount * 100);
+      taxBreakdown.push({
+        tax_id: comp.tax_id,
+        name: comp.name,
+        percentage: comp.percentage,
+        taxable_amount: tSub,
+        tax_amount: compTaxAmount,
+        ...(comp.is_default ? { is_default: true } : {}),
+      });
+    }
+
+    const totalTax = round2(totalTaxPaise / 100);
+    const effectiveTaxPercentage = rawGroupTaxes
+      ? roundPct(compList.reduce((s, c) => s + c.percentage, 0))
+      : tPct;
+
+    let itemBreakdowns = [];
+    if (Array.isArray(items) && items.length > 0) {
+      const lineTotals = items.map((it) => {
+        const qty = Number(it?.quantity ?? 1);
+        const price = Number(it?.price ?? it?.unit_price ?? 0);
+        const explicit = it?.line_subtotal ?? it?.subtotal ?? it?.total;
+        const val = explicit !== undefined && explicit !== null ? Number(explicit) : qty * price;
+        return round2(Math.max(0, Number.isFinite(val) ? val : 0));
+      });
+      const itemTaxables = allocateProportionalPaise(tSub, lineTotals);
+      const perItemTaxes = Array.from({ length: items.length }, () => []);
+
+      for (const tb of taxBreakdown) {
+        const allocatedPerItem = allocateProportionalPaise(tb.tax_amount, itemTaxables);
+        for (let i = 0; i < items.length; i++) {
+          perItemTaxes[i].push({
+            tax_id: tb.tax_id,
+            name: tb.name,
+            percentage: tb.percentage,
+            taxable_amount: itemTaxables[i],
+            tax_amount: allocatedPerItem[i],
+            ...(tb.is_default ? { is_default: true } : {}),
+          });
+        }
+      }
+
+      itemBreakdowns = items.map((_, idx) => {
+        const taxes = perItemTaxes[idx];
+        const totalItemTax = round2(taxes.reduce((s, t) => s + (Number(t.tax_amount) || 0), 0));
+        return {
+          taxable_amount: itemTaxables[idx],
+          total_tax_amount: totalItemTax,
+          taxes,
+        };
+      });
+    }
+
+    return {
+      taxAmount: totalTax,
+      taxBreakdown,
+      itemBreakdowns,
+      effectiveTaxPercentage,
+      taxGroupId: activeTaxGroupId,
+      taxGroupName: activeTaxGroupName,
+    };
   }
 
-  const totalTax = round2(totalTaxPaise / 100);
-  const effectiveTaxPercentage = rawGroupTaxes
-    ? roundPct(compList.reduce((s, c) => s + c.percentage, 0))
-    : tPct;
+  // Mixed / Product-Wise path (Configs 3 & 4)
+  const lineTotals = items.map((it) => {
+    const qty = Number(it?.quantity ?? 1);
+    const price = Number(it?.price ?? it?.unit_price ?? 0);
+    const explicit = it?.line_subtotal ?? it?.subtotal ?? it?.total;
+    const val = explicit !== undefined && explicit !== null ? Number(explicit) : qty * price;
+    return round2(Math.max(0, Number.isFinite(val) ? val : 0));
+  });
+  const itemTaxables = allocateProportionalPaise(tSub, lineTotals);
+  const perItemTaxes = Array.from({ length: items.length }, () => []);
+  const pwIndices = [];
+  const fallbackIndices = [];
+  const pwResolvedByIdx = new Map();
 
-  let itemBreakdowns = [];
-  if (Array.isArray(items) && items.length > 0) {
-    const lineTotals = items.map((it) => {
-      const qty = Number(it?.quantity ?? 1);
-      const price = Number(it?.price ?? it?.unit_price ?? 0);
-      const explicit = it?.line_subtotal ?? it?.subtotal ?? it?.total;
-      const val = explicit !== undefined && explicit !== null ? Number(explicit) : qty * price;
-      return round2(Math.max(0, Number.isFinite(val) ? val : 0));
-    });
-    const itemTaxables = allocateProportionalPaise(tSub, lineTotals);
-    const perItemTaxes = Array.from({ length: items.length }, () => []);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (isProductTaxFlagTrue(it?.product_tax_enabled)) {
+      pwIndices.push(i);
+      pwResolvedByIdx.set(i, resolveItemProductTaxComponents(it));
+    } else {
+      fallbackIndices.push(i);
+    }
+  }
 
-    for (const tb of taxBreakdown) {
-      const allocatedPerItem = allocateProportionalPaise(tb.tax_amount, itemTaxables);
-      for (let i = 0; i < items.length; i++) {
-        perItemTaxes[i].push({
-          tax_id: tb.tax_id,
-          name: tb.name,
-          percentage: tb.percentage,
-          taxable_amount: itemTaxables[i],
-          tax_amount: allocatedPerItem[i],
-          ...(tb.is_default ? { is_default: true } : {}),
+  const bucketMap = new Map();
+  const addBucket = (key, entry) => {
+    if (!bucketMap.has(key)) {
+      bucketMap.set(key, { ...entry });
+    } else {
+      const ex = bucketMap.get(key);
+      ex.taxable_amount = round2(ex.taxable_amount + (Number(entry.taxable_amount) || 0));
+      ex.tax_amount = round2(ex.tax_amount + (Number(entry.tax_amount) || 0));
+    }
+  };
+
+  const fallbackSource = rawGroupTaxes ? 'tax_group' : 'overall';
+  if (fallbackIndices.length > 0) {
+    const fallbackItemTaxables = fallbackIndices.map((idx) => itemTaxables[idx]);
+    const fallbackPoolTaxable = round2(fallbackItemTaxables.reduce((s, x) => s + x, 0));
+
+    if (compList.length > 0) {
+      for (const comp of compList) {
+        const poolCompTax = round2(fallbackPoolTaxable * (comp.percentage / 100));
+        const allocPerItem = allocateProportionalPaise(poolCompTax, fallbackItemTaxables);
+        for (let j = 0; j < fallbackIndices.length; j++) {
+          const itemIdx = fallbackIndices[j];
+          perItemTaxes[itemIdx].push({
+            tax_id: comp.tax_id,
+            name: comp.name,
+            percentage: comp.percentage,
+            taxable_amount: itemTaxables[itemIdx],
+            tax_amount: allocPerItem[j],
+            ...(comp.is_default ? { is_default: true } : {}),
+            tax_source: fallbackSource,
+          });
+        }
+        const gKey =
+          comp.tax_id !== null
+            ? `id:${comp.tax_id}`
+            : `name:${comp.name.toLowerCase()}:${comp.percentage}`;
+        addBucket(gKey, {
+          tax_id: comp.tax_id,
+          name: comp.name,
+          percentage: comp.percentage,
+          taxable_amount: fallbackPoolTaxable,
+          tax_amount: poolCompTax,
+          ...(comp.is_default ? { is_default: true } : {}),
+          tax_source: fallbackSource,
+        });
+      }
+    } else {
+      for (const itemIdx of fallbackIndices) {
+        perItemTaxes[itemIdx].push({
+          tax_id: null,
+          name: 'Tax',
+          percentage: 0,
+          taxable_amount: itemTaxables[itemIdx],
+          tax_amount: 0,
+          is_default: true,
+          tax_source: 'overall',
         });
       }
     }
+  }
 
-    itemBreakdowns = items.map((_, idx) => {
-      const taxes = perItemTaxes[idx];
-      const totalItemTax = round2(taxes.reduce((s, t) => s + (Number(t.tax_amount) || 0), 0));
-      return {
-        taxable_amount: itemTaxables[idx],
-        total_tax_amount: totalItemTax,
-        taxes,
-      };
-    });
+  for (const itemIdx of pwIndices) {
+    const pwComps = pwResolvedByIdx.get(itemIdx) || [];
+    const itemTaxable = itemTaxables[itemIdx];
+    for (const comp of pwComps) {
+      const compTaxAmt = round2(itemTaxable * (comp.percentage / 100));
+      perItemTaxes[itemIdx].push({
+        tax_id: comp.tax_id,
+        name: comp.name,
+        percentage: comp.percentage,
+        taxable_amount: itemTaxable,
+        tax_amount: compTaxAmt,
+        tax_source: 'product_wise',
+        ...(comp.product_tax_type ? { product_tax_type: comp.product_tax_type } : {}),
+        ...(comp.tax_group_id ? { tax_group_id: comp.tax_group_id } : {}),
+        ...(comp.tax_group_name ? { tax_group_name: comp.tax_group_name } : {}),
+      });
+      const pwKey =
+        comp.tax_id !== null
+          ? `pw:id:${comp.tax_id}`
+          : `pw:name:${String(comp.name || 'Tax').trim().toLowerCase()}:${comp.percentage}`;
+      addBucket(pwKey, {
+        tax_id: comp.tax_id,
+        name: comp.name,
+        percentage: comp.percentage,
+        taxable_amount: itemTaxable,
+        tax_amount: compTaxAmt,
+        tax_source: 'product_wise',
+        ...(comp.product_tax_type ? { product_tax_type: comp.product_tax_type } : {}),
+        ...(comp.tax_group_id ? { tax_group_id: comp.tax_group_id } : {}),
+        ...(comp.tax_group_name ? { tax_group_name: comp.tax_group_name } : {}),
+      });
+    }
+  }
+
+  const taxBreakdown = Array.from(bucketMap.values());
+  const totalTax = round2(taxBreakdown.reduce((s, tb) => s + (Number(tb.tax_amount) || 0), 0));
+
+  const itemBreakdowns = items.map((it, idx) => {
+    const isPw = isProductTaxFlagTrue(it?.product_tax_enabled);
+    const taxes = perItemTaxes[idx];
+    const totalItemTax = round2(taxes.reduce((s, t) => s + (Number(t.tax_amount) || 0), 0));
+    const pwComps = pwResolvedByIdx.get(idx) || [];
+    return {
+      source: isPw ? 'product_wise' : fallbackSource,
+      product_tax_enabled: isPw,
+      ...(isPw
+        ? {
+            product_tax_type: it?.product_tax_type || pwComps[0]?.product_tax_type || 'custom',
+            product_tax_id: it?.product_tax_id ?? null,
+            product_tax_group_id: it?.product_tax_group_id ?? null,
+            product_tax_name: it?.product_tax_name || pwComps[0]?.name || 'Product Tax',
+            product_tax_percentage: roundPct(
+              pwComps.reduce((s, c) => s + (Number(c.percentage) || 0), 0)
+            ),
+          }
+        : {}),
+      taxable_amount: itemTaxables[idx],
+      total_tax_amount: totalItemTax,
+      taxes,
+    };
+  });
+
+  let effectiveTaxPercentage = 0;
+  if (tSub > 0) {
+    effectiveTaxPercentage = roundPct((totalTax / tSub) * 100);
+  } else {
+    const totalLines = lineTotals.reduce((s, v) => s + v, 0);
+    if (totalLines > 0) {
+      let weightedSum = 0;
+      for (let i = 0; i < items.length; i++) {
+        const rate = isProductTaxFlagTrue(items[i]?.product_tax_enabled)
+          ? (pwResolvedByIdx.get(i) || []).reduce((s, c) => s + (Number(c.percentage) || 0), 0)
+          : (rawGroupTaxes ? compList.reduce((s, c) => s + c.percentage, 0) : tPct);
+        weightedSum += lineTotals[i] * rate;
+      }
+      effectiveTaxPercentage = roundPct(weightedSum / totalLines);
+    }
   }
 
   return {
@@ -399,6 +683,28 @@ function normalizeAppliedCouponEntries(subtotal, { coupon = null, coupons = null
 }
 
 /**
+ * Serializes applied coupon entries into JSON for the `applied_coupons_json`
+ * column, preserving quantity and per-unit/total discount breakdown.
+ */
+function serializeAppliedCouponsJson(appliedCouponsList = []) {
+  if (!Array.isArray(appliedCouponsList) || appliedCouponsList.length === 0) return null;
+  return JSON.stringify(
+    appliedCouponsList.map((e) => ({
+      coupon_id: e.coupon_id ?? e.coupon?.id ?? null,
+      coupon_name: e.coupon_name || e.coupon?.coupon_name || '',
+      coupon_code: e.coupon_code || e.coupon?.coupon_code || '',
+      coupon_type: e.coupon_type || e.coupon?.coupon_type || 'Discount',
+      discount_type: e.discount_type || e.coupon?.discount_type || 'fixed',
+      coupon_value: round2(e.coupon_value ?? e.coupon?.discount_value ?? 0),
+      quantity: Math.max(1, parseInt(e.quantity ?? 1, 10) || 1),
+      unit_discount_amount: round2(e.unit_discount_amount ?? 0),
+      actual_discount_amount: round2(e.actual_discount_amount ?? 0),
+      deduction_mode: e.deduction_mode || getDeductionMode(e.coupon_type || e.coupon?.coupon_type),
+    }))
+  );
+}
+
+/**
  * Authoritative GST & Grand Total calculation supporting single and multiple coupons:
  * - Coupon Type 'Discount' -> Deduct Before GST
  * - Coupon Type 'Voucher' / 'Promo Code' -> Deduct After GST
@@ -414,6 +720,7 @@ function computeOrderTotals({
   coupon = null,
   coupons = null,
   items = null,
+  productBasedTaxEnabled = undefined,
 }) {
   const s = round2(Math.max(0, subtotal));
   const dNorm = normalDiscountAmountOverride !== null && normalDiscountAmountOverride !== undefined
@@ -425,7 +732,13 @@ function computeOrderTotals({
   const appliedEntries = normalizeAppliedCouponEntries(s, { coupon, coupons });
   if (appliedEntries.length === 0) {
     const taxableSubtotal = remainingEligible;
-    const taxCalc = computeMultiTaxBreakdown({ items, taxableSubtotal, fallbackTaxPercentage: tPct, taxGroup });
+    const taxCalc = computeMultiTaxBreakdown({
+      items,
+      taxableSubtotal,
+      fallbackTaxPercentage: tPct,
+      taxGroup,
+      productBasedTaxEnabled,
+    });
     const taxAmount = taxCalc.taxAmount;
     const totalIncludingGst = round2(taxableSubtotal + taxAmount);
     return {
@@ -470,7 +783,13 @@ function computeOrderTotals({
     : (hasBefore ? 'before_gst' : 'after_gst');
 
   const taxableSubtotal = round2(Math.max(0, s - dNorm - beforeGstCoupon));
-  const taxCalc = computeMultiTaxBreakdown({ items, taxableSubtotal, fallbackTaxPercentage: tPct, taxGroup });
+  const taxCalc = computeMultiTaxBreakdown({
+    items,
+    taxableSubtotal,
+    fallbackTaxPercentage: tPct,
+    taxGroup,
+    productBasedTaxEnabled,
+  });
   const taxAmount = taxCalc.taxAmount;
   const totalIncludingGst = round2(taxableSubtotal + taxAmount);
   const grandTotal = round2(Math.max(0, totalIncludingGst - afterGstCoupon));
@@ -890,6 +1209,7 @@ module.exports = {
   computeNormalDiscount,
   computeCouponDiscountAmount,
   normalizeAppliedCouponEntries,
+  serializeAppliedCouponsJson,
   computeOrderTotals,
   evaluateCouponEligibility,
   validateCouponForCart,

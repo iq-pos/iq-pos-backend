@@ -670,7 +670,11 @@ function computeZReportRevenueFromOrders(orderRows = [], options = {}) {
 
     // Aggregate individual tax breakdown (refund-adjusted from stored snapshots)
     if (!isFullyRefunded) {
-      const { normalizeTaxBreakdownArray, scaleTaxBreakdownProportional } = require('../utils/refundCalculator');
+      const {
+        normalizeTaxBreakdownArray,
+        scaleTaxBreakdownProportional,
+        taxComponentKey,
+      } = require('../utils/refundCalculator');
       const origTb = normalizeTaxBreakdownArray(ord.tax_breakdown);
       if (origTb.length > 0) {
         const storedRefTb = normalizeTaxBreakdownArray(ord.refunded_tax_breakdown);
@@ -682,17 +686,11 @@ function computeZReportRevenueFromOrders(orderRows = [], options = {}) {
               : [];
         const refByKey = new Map();
         for (const rItem of refTb) {
-          const rk =
-            rItem.tax_id != null
-              ? `id:${rItem.tax_id}`
-              : `name:${String(rItem.name || 'Tax').trim().toLowerCase()}:${Number(rItem.percentage) || 0}`;
+          const rk = taxComponentKey(rItem);
           refByKey.set(rk, round2((refByKey.get(rk) || 0) + (Number(rItem.tax_amount) || 0)));
         }
         for (const tItem of origTb) {
-          const tk =
-            tItem.tax_id != null
-              ? `id:${tItem.tax_id}`
-              : `name:${String(tItem.name || 'Tax').trim().toLowerCase()}:${Number(tItem.percentage) || 0}`;
+          const tk = taxComponentKey(tItem);
           const remComp = round2(Math.max(0, (Number(tItem.tax_amount) || 0) - (refByKey.get(tk) || 0)));
           if (remComp <= 0) continue;
           const displayKey = `${String(tItem.name || 'Tax').trim().toLowerCase()}:${Number(tItem.percentage) || 0}`;
@@ -2894,6 +2892,322 @@ async function getTerminalShiftReport(req, res) {
   }
 }
 
+/**
+ * POST /api/cash-float/sync-batch
+ * Idempotently syncs offline cash shifts and mid-shift cash movements created
+ * while Offline Mode was enabled. Returns `client_shift_uuid -> server_shift_id`
+ * mappings so subsequent offline order batch syncs bind cleanly to shifts.
+ */
+async function syncCashFloatBatch(req, res) {
+  const businessId = resolveBusinessId(req);
+  if (!businessId) {
+    return res.status(400).json({ success: false, message: 'Business ID is required.' });
+  }
+
+  const shiftsInput = Array.isArray(req.body?.shifts) ? req.body.shifts : [];
+  const txInput = Array.isArray(req.body?.transactions) ? req.body.transactions : [];
+  const defaultTermId = req.body?.terminal_id || req.headers?.['x-terminal-id'] || null;
+
+  const shiftIdMap = {};
+  const shiftResults = [];
+  const txResults = [];
+
+  for (const s of shiftsInput) {
+    const clientShiftUuid = String(s?.client_shift_uuid || '').trim();
+    if (!clientShiftUuid) {
+      shiftResults.push({ client_shift_uuid: null, status: 'failed', error: 'client_shift_uuid is required.' });
+      continue;
+    }
+
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const [existing] = await conn.execute(
+        'SELECT id, shift_number, status, location_id FROM cash_shifts WHERE business_id = ? AND client_shift_uuid = ? LIMIT 1 FOR UPDATE',
+        [businessId, clientShiftUuid]
+      );
+
+      let serverShiftId;
+      let shiftNumber;
+      const targetTermId = parseInt(s.terminal_id || defaultTermId || 0, 10) || null;
+      let termRow = null;
+      if (targetTermId) {
+        const [tRows] = await conn.execute(
+          'SELECT id, location_id, terminal_name, terminal_type FROM terminals WHERE id = ? AND business_id = ? LIMIT 1',
+          [targetTermId, businessId]
+        );
+        termRow = tRows[0] || null;
+      }
+      const locCheck = await resolveShiftWriteLocation(req, businessId, conn, {
+        terminalRow: termRow,
+        shiftRow: existing[0] || null,
+        requireActive: false,
+      });
+      const targetLocationId = locCheck.valid ? locCheck.locationId : (parseInt(s.location_id, 10) || null);
+
+      const openedAtDate = s.opened_at ? new Date(s.opened_at) : new Date();
+      const openedAtSql = Number.isNaN(openedAtDate.getTime())
+        ? new Date().toISOString().slice(0, 19).replace('T', ' ')
+        : openedAtDate.toISOString().slice(0, 19).replace('T', ' ');
+      const closedAtSql = s.closed_at && !Number.isNaN(new Date(s.closed_at).getTime())
+        ? new Date(s.closed_at).toISOString().slice(0, 19).replace('T', ' ')
+        : null;
+      const targetStatus = String(s.status || 'Open') === 'Closed' ? 'Closed' : 'Open';
+
+      if (existing.length > 0) {
+        serverShiftId = existing[0].id;
+        shiftNumber = existing[0].shift_number;
+        if (targetStatus === 'Closed' && existing[0].status !== 'Closed') {
+          const actualCashNum = round2(s.actual_cash ?? 0);
+          const m = await computeShiftMetrics(conn, {
+            ...existing[0],
+            status: 'Closed',
+            closed_at: closedAtSql || new Date(),
+            actual_cash: actualCashNum,
+          });
+          await conn.execute(
+            `UPDATE cash_shifts
+                SET status = 'Closed',
+                    closed_at = COALESCE(?, NOW()),
+                    closed_by_user_id = ?,
+                    closed_by_username = ?,
+                    total_cash_in = ?, total_cash_out = ?, total_cash_sales = ?,
+                    total_cash_refunds = ?, total_card_sales = ?, total_upi_sales = ?,
+                    total_other_sales = ?, expected_cash = ?, actual_cash = ?, discrepancy = ?,
+                    closing_notes = ?
+              WHERE id = ?`,
+            [
+              closedAtSql,
+              s.closed_by_user_id || req.user?.id || 1,
+              s.closed_by_username || req.user?.username || 'Cashier',
+              m.total_cash_in, m.total_cash_out, m.total_cash_sales,
+              m.total_cash_refunds, m.total_card_sales, m.total_upi_sales,
+              m.total_other_sales, m.expected_cash, actualCashNum, m.discrepancy,
+              s.closing_notes || 'Offline Shift Close',
+              serverShiftId,
+            ]
+          );
+        }
+        await conn.commit();
+        shiftIdMap[clientShiftUuid] = serverShiftId;
+        shiftResults.push({ client_shift_uuid: clientShiftUuid, status: 'already_synced', server_shift_id: serverShiftId, shift_number: shiftNumber });
+        continue;
+      }
+
+      // If another Open shift exists for this location and incoming offline shift is also Open, bind cleanly
+      if (targetStatus === 'Open' && targetLocationId) {
+        const [activeLoc] = await conn.execute(
+          `SELECT id, shift_number FROM cash_shifts WHERE business_id = ? AND location_id = ? AND status = 'Open' LIMIT 1 FOR UPDATE`,
+          [businessId, targetLocationId]
+        );
+        if (activeLoc.length > 0) {
+          serverShiftId = activeLoc[0].id;
+          shiftNumber = activeLoc[0].shift_number;
+          await conn.commit();
+          shiftIdMap[clientShiftUuid] = serverShiftId;
+          shiftResults.push({ client_shift_uuid: clientShiftUuid, status: 'already_synced', server_shift_id: serverShiftId, shift_number: shiftNumber });
+          continue;
+        }
+      }
+
+      const yyyy = openedAtDate.getFullYear();
+      const mm = String(openedAtDate.getMonth() + 1).padStart(2, '0');
+      const dd = String(openedAtDate.getDate()).padStart(2, '0');
+      const prefix = `SHIFT-${yyyy}${mm}${dd}-`;
+      const [numRows] = await conn.execute('SELECT shift_number FROM cash_shifts WHERE shift_number LIKE ? FOR UPDATE', [`${prefix}%`]);
+      let maxSeq = 0;
+      for (const nr of numRows) {
+        const parsed = parseInt(String(nr.shift_number || '').slice(prefix.length), 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+      }
+      shiftNumber = s.shift_number && await (async () => {
+        const [dupe] = await conn.execute('SELECT id FROM cash_shifts WHERE shift_number = ? LIMIT 1', [s.shift_number]);
+        return dupe.length === 0;
+      })() ? String(s.shift_number).slice(0, 50) : `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+
+      const openingFloatNum = round2(s.opening_float ?? 0);
+      const actualCashVal = targetStatus === 'Closed' ? round2(s.actual_cash ?? openingFloatNum) : null;
+      const denomsStr = s.denominations_json
+        ? (typeof s.denominations_json === 'string' ? s.denominations_json : JSON.stringify(s.denominations_json))
+        : null;
+
+      const [ins] = await conn.execute(
+        `INSERT INTO cash_shifts (
+           shift_number, client_shift_uuid, business_id, location_id,
+           terminal_id, terminal_name, terminal_type,
+           opened_by_user_id, opened_by_username,
+           closed_by_user_id, closed_by_username,
+           status, opened_at, closed_at,
+           opening_float, expected_cash, actual_cash,
+           denominations_json, opening_notes, closing_notes, is_offline_synced
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        [
+          shiftNumber,
+          clientShiftUuid,
+          businessId,
+          targetLocationId,
+          termRow?.id || targetTermId || 1,
+          termRow?.terminal_name || s.terminal_name || 'Primary POS',
+          termRow?.terminal_type || s.terminal_type || 'Primary',
+          s.opened_by_user_id || req.user?.id || 1,
+          s.opened_by_username || req.user?.username || 'Cashier',
+          targetStatus === 'Closed' ? (s.closed_by_user_id || req.user?.id || 1) : null,
+          targetStatus === 'Closed' ? (s.closed_by_username || req.user?.username || 'Cashier') : null,
+          targetStatus,
+          openedAtSql,
+          closedAtSql,
+          openingFloatNum,
+          openingFloatNum,
+          actualCashVal,
+          denomsStr,
+          s.opening_notes || null,
+          s.closing_notes || null,
+        ]
+      );
+      serverShiftId = ins.insertId;
+      await conn.execute(
+        `INSERT INTO cash_float_transactions (
+           shift_id, client_tx_uuid, business_id, location_id, terminal_id,
+           transaction_type, amount, reason, notes, user_id, username, created_at
+         ) VALUES (?, ?, ?, ?, ?, 'Opening Float', ?, 'Initial Opening Float', ?, ?, ?, ?)`,
+        [
+          serverShiftId,
+          `open:${clientShiftUuid}`,
+          businessId,
+          targetLocationId,
+          termRow?.id || targetTermId || 1,
+          openingFloatNum,
+          s.opening_notes || null,
+          s.opened_by_user_id || req.user?.id || 1,
+          s.opened_by_username || req.user?.username || 'Cashier',
+          openedAtSql,
+        ]
+      );
+
+      await conn.commit();
+      if (targetStatus === 'Open') {
+        setActiveShiftInCache(businessId, serverShiftId, targetLocationId);
+      }
+      shiftIdMap[clientShiftUuid] = serverShiftId;
+      shiftResults.push({ client_shift_uuid: clientShiftUuid, status: 'synced', server_shift_id: serverShiftId, shift_number: shiftNumber });
+    } catch (err) {
+      await conn.rollback();
+      shiftResults.push({ client_shift_uuid: clientShiftUuid, status: 'failed', error: err.message });
+    } finally {
+      conn.release();
+    }
+  }
+
+  for (const tx of txInput) {
+    const clientTxUuid = String(tx?.client_tx_uuid || '').trim();
+    if (!clientTxUuid) {
+      txResults.push({ client_tx_uuid: null, status: 'failed', error: 'client_tx_uuid is required.' });
+      continue;
+    }
+
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [existingTx] = await conn.execute(
+        'SELECT id, shift_id FROM cash_float_transactions WHERE business_id = ? AND client_tx_uuid = ? LIMIT 1',
+        [businessId, clientTxUuid]
+      );
+      if (existingTx.length > 0) {
+        await conn.commit();
+        txResults.push({ client_tx_uuid: clientTxUuid, status: 'already_synced', server_tx_id: existingTx[0].id });
+        continue;
+      }
+
+      let resolvedShiftId = tx.client_shift_uuid && shiftIdMap[tx.client_shift_uuid]
+        ? shiftIdMap[tx.client_shift_uuid]
+        : (parseInt(tx.shift_id, 10) || null);
+      if (!resolvedShiftId || resolvedShiftId <= 0) {
+        if (tx.client_shift_uuid) {
+          const [sLookup] = await conn.execute(
+            'SELECT id FROM cash_shifts WHERE business_id = ? AND client_shift_uuid = ? LIMIT 1',
+            [businessId, tx.client_shift_uuid]
+          );
+          if (sLookup.length > 0) resolvedShiftId = sLookup[0].id;
+        }
+      }
+      if (!resolvedShiftId || resolvedShiftId <= 0) {
+        await conn.rollback();
+        txResults.push({ client_tx_uuid: clientTxUuid, status: 'failed', error: 'Unable to resolve cash shift for transaction.' });
+        continue;
+      }
+
+      const [shiftRows] = await conn.execute(
+        'SELECT * FROM cash_shifts WHERE id = ? AND business_id = ? LIMIT 1 FOR UPDATE',
+        [resolvedShiftId, businessId]
+      );
+      if (shiftRows.length === 0) {
+        await conn.rollback();
+        txResults.push({ client_tx_uuid: clientTxUuid, status: 'failed', error: 'Target shift not found.' });
+        continue;
+      }
+      const lockedShift = shiftRows[0];
+      const txType = ['Cash In', 'Cash Out', 'Safe Drop', 'No Sale'].includes(tx.transaction_type)
+        ? tx.transaction_type
+        : 'Cash In';
+      const amtNum = round2(tx.amount ?? 0);
+      const createdSql = tx.created_at && !Number.isNaN(new Date(tx.created_at).getTime())
+        ? new Date(tx.created_at).toISOString().slice(0, 19).replace('T', ' ')
+        : new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+      const [insTx] = await conn.execute(
+        `INSERT INTO cash_float_transactions (
+           shift_id, client_tx_uuid, business_id, location_id, terminal_id,
+           transaction_type, amount, reason, notes, user_id, username, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          resolvedShiftId,
+          clientTxUuid,
+          businessId,
+          lockedShift.location_id || null,
+          tx.terminal_id || lockedShift.terminal_id || 1,
+          txType,
+          amtNum,
+          tx.reason || 'Offline Cash Movement',
+          tx.notes || null,
+          tx.user_id || req.user?.id || 1,
+          tx.username || req.user?.username || 'Cashier',
+          createdSql,
+        ]
+      );
+
+      const m = await computeShiftMetrics(conn, lockedShift);
+      await conn.execute(
+        `UPDATE cash_shifts
+            SET total_cash_in = ?, total_cash_out = ?, total_cash_sales = ?,
+                total_cash_refunds = ?, total_card_sales = ?, total_upi_sales = ?,
+                total_other_sales = ?, expected_cash = ?
+          WHERE id = ?`,
+        [
+          m.total_cash_in, m.total_cash_out, m.total_cash_sales,
+          m.total_cash_refunds, m.total_card_sales, m.total_upi_sales,
+          m.total_other_sales, m.expected_cash, resolvedShiftId,
+        ]
+      );
+
+      await conn.commit();
+      txResults.push({ client_tx_uuid: clientTxUuid, status: 'synced', server_tx_id: insTx.insertId });
+    } catch (err) {
+      await conn.rollback();
+      txResults.push({ client_tx_uuid: clientTxUuid, status: 'failed', error: err.message });
+    } finally {
+      conn.release();
+    }
+  }
+
+  return res.status(200).json({
+    success: true,
+    shift_id_map: shiftIdMap,
+    shift_results: shiftResults,
+    tx_results: txResults,
+  });
+}
+
 module.exports = {
   getCashFloatStatus,
   getCurrentShift,
@@ -2902,6 +3216,7 @@ module.exports = {
   openShift,
   addTransaction,
   closeShift,
+  syncCashFloatBatch,
   getShiftsHistory,
   getShiftDetails,
   getShiftSummary,

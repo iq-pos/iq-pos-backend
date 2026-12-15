@@ -118,6 +118,46 @@
   var activeTaxGroupSelect = document.getElementById('active-tax-group-select');
   var taxForm = document.getElementById('tax-form');
   var btnSaveTax = document.getElementById('btn-save-tax');
+  var productBasedTaxWrap = document.getElementById('product-based-tax-wrap');
+  var productBasedTaxToggle = document.getElementById('product-based-tax-toggle');
+  var productBasedTaxStateLabel = document.getElementById('product-based-tax-state-label');
+  var taxModeSummary = document.getElementById('tax-mode-summary');
+  var productBasedTaxAllowed = false;
+  var productBasedTaxEnabled = false;
+
+  function renderProductBasedTaxControl() {
+    if (!productBasedTaxWrap) return;
+    if (!productBasedTaxAllowed) {
+      productBasedTaxWrap.style.display = 'none';
+      return;
+    }
+    productBasedTaxWrap.style.display = 'block';
+    if (productBasedTaxToggle) {
+      productBasedTaxToggle.checked = Boolean(productBasedTaxEnabled);
+    }
+    if (productBasedTaxStateLabel) {
+      productBasedTaxStateLabel.textContent = productBasedTaxEnabled ? 'Enabled' : 'Disabled';
+    }
+    if (taxModeSummary) {
+      var hasGroup = activeTaxGroupSelect ? Boolean(activeTaxGroupSelect.value) : Boolean(activeTaxGroupId);
+      var modeText = hasGroup
+        ? (productBasedTaxEnabled ? 'Active Mode: Tax Group + Product-Based Tax' : 'Active Mode: Tax Group Only')
+        : (productBasedTaxEnabled ? 'Active Mode: Overall Tax + Product-Based Tax' : 'Active Mode: Overall Tax Only');
+      taxModeSummary.textContent = modeText;
+    }
+  }
+
+  if (productBasedTaxToggle) {
+    productBasedTaxToggle.addEventListener('change', function () {
+      productBasedTaxEnabled = Boolean(productBasedTaxToggle.checked);
+      renderProductBasedTaxControl();
+    });
+  }
+  if (activeTaxGroupSelect) {
+    activeTaxGroupSelect.addEventListener('change', function () {
+      renderProductBasedTaxControl();
+    });
+  }
 
     function renderActiveTaxGroupSelect() {
       if (!activeTaxGroupSelect) return;
@@ -153,6 +193,19 @@
         renderTaxGroupsTable();
         renderActiveTaxGroupSelect();
       }
+      if (data && typeof data === 'object') {
+        if (data.product_based_tax_allowed !== undefined) {
+          productBasedTaxAllowed = Boolean(data.product_based_tax_allowed);
+          if (!productBasedTaxAllowed) productBasedTaxEnabled = false;
+        }
+        var rawEnabled = data.product_based_tax_enabled !== undefined
+          ? data.product_based_tax_enabled
+          : (data.settings ? data.settings.product_based_tax_enabled : undefined);
+        if (rawEnabled !== undefined) {
+          productBasedTaxEnabled = rawEnabled === true || rawEnabled === 1 || String(rawEnabled).toLowerCase() === 'true';
+        }
+        renderProductBasedTaxControl();
+      }
     }
 
     function fetchTaxSettings() {
@@ -181,7 +234,7 @@
       btnSaveTax.disabled = true;
       btnSaveTax.textContent = 'Saving…';
 
-      Promise.all([
+      var calls = [
         Api.post(withBizQuery(API_SETTINGS), {
           business_id: businessId,
           setting_key: 'tax_percentage',
@@ -192,10 +245,22 @@
           setting_key: 'active_tax_group_id',
           setting_value: nextActiveGroupId !== null ? String(nextActiveGroupId) : '',
         }),
-      ])
+      ];
+      if (productBasedTaxAllowed) {
+        calls.push(
+          Api.post(withBizQuery(API_SETTINGS), {
+            business_id: businessId,
+            setting_key: 'product_based_tax_enabled',
+            setting_value: productBasedTaxEnabled ? 'true' : 'false',
+          })
+        );
+      }
+
+      Promise.all(calls)
         .then(function (results) {
           var taxRes = results[0] || {};
           var groupRes = results[1] || {};
+          var pTaxRes = results[2] || null;
           btnSaveTax.disabled = false;
           btnSaveTax.textContent = 'Save Tax Configuration';
           toast('Tax configuration saved successfully.', 'success');
@@ -203,8 +268,12 @@
             loadTaxSettings(taxRes.value);
           }
           activeTaxGroupId = groupRes.active_tax_group_id ? Number(groupRes.active_tax_group_id) : null;
+          if (pTaxRes && pTaxRes.product_based_tax_enabled !== undefined) {
+            productBasedTaxEnabled = Boolean(pTaxRes.product_based_tax_enabled);
+          }
           renderTaxGroupsTable();
           renderActiveTaxGroupSelect();
+          renderProductBasedTaxControl();
         })
         .catch(function (err) {
           console.error(err);
@@ -265,9 +334,18 @@
           taxesList = Array.isArray(data.taxes) ? data.taxes : [];
           taxGroupsList = Array.isArray(data.tax_groups) ? data.tax_groups : [];
           activeTaxGroupId = data.active_tax_group_id ? Number(data.active_tax_group_id) : null;
+          if (data.product_based_tax_allowed !== undefined) {
+            productBasedTaxAllowed = Boolean(data.product_based_tax_allowed);
+            if (!productBasedTaxAllowed) productBasedTaxEnabled = false;
+          }
+          if (data.product_based_tax_enabled !== undefined) {
+            var pv = data.product_based_tax_enabled;
+            productBasedTaxEnabled = pv === true || pv === 1 || String(pv).toLowerCase() === 'true';
+          }
           renderTaxesTable();
           renderTaxGroupsTable();
           renderActiveTaxGroupSelect();
+          renderProductBasedTaxControl();
         })
         .catch(function (err) {
           console.error('fetchMultiTaxData error:', err);

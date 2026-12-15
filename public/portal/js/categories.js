@@ -200,14 +200,21 @@
   }
 
   var categoryLocPicker = null;
+  var initialCatMasterJson = '';
   var catMasterToggle = document.getElementById('cat_update_master');
-  if (catMasterToggle) {
-    catMasterToggle.addEventListener('change', function () {
-      var editable = !editingLocation || catMasterToggle.checked;
-      document.getElementById('cat_name').disabled = !editable;
-      document.getElementById('cat_description').disabled = !editable;
+  function catMasterSnapshot(d) {
+    d = d || readForm();
+    return JSON.stringify({
+      name: String(d.name || '').trim(),
+      description: String(d.description || '').trim(),
     });
   }
+  function syncCatMasterAutoCheck() {
+    if (!editingLocation || !catMasterToggle) return;
+    catMasterToggle.checked = catMasterSnapshot(readForm()) !== initialCatMasterJson;
+  }
+  document.getElementById('cat_name').addEventListener('input', syncCatMasterAutoCheck);
+  document.getElementById('cat_description').addEventListener('input', syncCatMasterAutoCheck);
 
   function openCategoryFormModal(category, locationObj) {
     editingId = category ? category.id : null;
@@ -235,20 +242,20 @@
 
     var masterWrap = document.getElementById('cat-update-master-wrap');
     var locPickerHost = document.getElementById('category-location-picker');
+    document.getElementById('cat_name').disabled = false;
+    document.getElementById('cat_description').disabled = false;
     if (editingLocation) {
+      initialCatMasterJson = catMasterSnapshot(readForm());
       if (masterWrap) masterWrap.style.display = '';
       if (catMasterToggle) catMasterToggle.checked = false;
-      document.getElementById('cat_name').disabled = true;
-      document.getElementById('cat_description').disabled = true;
       categoryLocPicker = null;
       if (locPickerHost) {
         locPickerHost.innerHTML = '';
         locPickerHost.style.display = 'none';
       }
     } else {
+      initialCatMasterJson = '';
       if (masterWrap) masterWrap.style.display = 'none';
-      document.getElementById('cat_name').disabled = false;
-      document.getElementById('cat_description').disabled = false;
       if (locPickerHost) locPickerHost.style.display = '';
       categoryLocPicker = Portal.LocationPicker.mount('category-location-picker', {
         mode: 'multi',
@@ -259,11 +266,7 @@
     }
 
     Portal.openModal('category-modal');
-    if (!editingLocation) {
-      document.getElementById('cat_name').focus();
-    } else {
-      document.getElementById('cat_status').focus();
-    }
+    document.getElementById('cat_name').focus();
   }
 
   function openModal(category) {
@@ -334,7 +337,8 @@
     clearAlert();
 
     var draft = readForm();
-    var isMasterAllowed = !editingLocation || (catMasterToggle && catMasterToggle.checked);
+    var masterChanged = Boolean(editingLocation && (catMasterSnapshot(draft) !== initialCatMasterJson));
+    var isMasterAllowed = !editingLocation || masterChanged || Boolean(catMasterToggle && catMasterToggle.checked);
     if (isMasterAllowed) {
       var errors = Form.validateCategory(draft);
       if (errors.length > 0) {

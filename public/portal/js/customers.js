@@ -34,7 +34,7 @@
 
   function updateSignupUrl(baseUrl) {
     if (!signupUrlInput) return;
-    var base = (baseUrl || 'http://localhost:5173').replace(/\/+$/, '');
+    var base = (baseUrl || 'https://iq-smart-ordering.vercel.app').replace(/\/+$/, '');
     var bizParam = user.business_id ? '&business_id=' + encodeURIComponent(user.business_id) : '';
     signupUrlInput.value = base + '/?signup' + bizParam;
   }
@@ -81,7 +81,7 @@
         var isDeliveryEnabled = settings.enable_delivery_module === 'true' || settings.enable_delivery_module === '1';
         togglePasswordEl.checked = isPassReq;
         toggleDeliveryModuleEl.checked = isDeliveryEnabled;
-        baseUrlInput.value = settings.smart_ordering_base_url || 'http://localhost:5173';
+        baseUrlInput.value = settings.smart_ordering_base_url || 'https://iq-smart-ordering.vercel.app';
         updateSettingBadge(isPassReq);
         updateSignupUrl(baseUrlInput.value);
       })
@@ -94,7 +94,7 @@
     saveSettingsBtn.disabled = true;
     var isPassReq = togglePasswordEl.checked ? 'true' : 'false';
     var isDeliveryEnabled = toggleDeliveryModuleEl.checked ? 'true' : 'false';
-    var baseUrl = (baseUrlInput.value || '').trim() || 'http://localhost:5173';
+    var baseUrl = (baseUrlInput.value || '').trim() || 'https://iq-smart-ordering.vercel.app';
 
     Promise.all([
       Api.post('/api/settings', { setting_key: 'register_with_password', setting_value: isPassReq }),
@@ -194,12 +194,20 @@
 
       var creditsVal = parseFloat(c.credits || 0);
       var pointsVal = parseInt(c.points || 0, 10) || 0;
+      var detailsParts = [];
+      if (c.email) detailsParts.push(escapeHtml(c.email));
+      if (c.dob) detailsParts.push('DOB: ' + escapeHtml(String(c.dob).slice(0, 10)));
+      if (c.address) detailsParts.push(escapeHtml(c.address));
+      var detailsHtml = detailsParts.length
+        ? '<span style="color:var(--text-med);font-size:12px;">' + detailsParts.join(' · ') + '</span>'
+        : '<span style="color:#94a3b8;font-size:12px;">—</span>';
 
       return (
         '<tr>' +
           '<td><strong>#' + escapeHtml(String(c.id)) + '</strong></td>' +
           '<td><strong style="color:var(--text);">' + escapeHtml(c.name) + '</strong></td>' +
           '<td>' + escapeHtml(c.phone) + '</td>' +
+          '<td>' + detailsHtml + '</td>' +
           '<td><strong style="color:var(--green-dark);">₹' + creditsVal.toFixed(2) + '</strong></td>' +
           '<td><strong style="color:#2563eb;">' + pointsVal.toLocaleString() + ' pts</strong></td>' +
           '<td>' + securityBadge + '</td>' +
@@ -224,6 +232,7 @@
             '<th>ID</th>' +
             '<th>Customer Name</th>' +
             '<th>Phone Number</th>' +
+            '<th>Profile Details</th>' +
             '<th>Credits Balance</th>' +
             '<th>Points Balance</th>' +
             '<th>Security</th>' +
@@ -350,6 +359,9 @@
     document.getElementById('cust-name').value = '';
     document.getElementById('cust-phone').value = '';
     document.getElementById('cust-status').value = 'Active';
+    document.getElementById('cust-email').value = '';
+    document.getElementById('cust-dob').value = '';
+    document.getElementById('cust-address').value = '';
     clearCustAlert();
     Portal.openModal('customer-modal');
     document.getElementById('cust-name').focus();
@@ -361,6 +373,9 @@
     document.getElementById('cust-name').value = c.name || '';
     document.getElementById('cust-phone').value = c.phone || '';
     document.getElementById('cust-status').value = c.status || 'Active';
+    document.getElementById('cust-email').value = c.email || '';
+    document.getElementById('cust-dob').value = c.dob ? String(c.dob).slice(0, 10) : '';
+    document.getElementById('cust-address').value = c.address || '';
     clearCustAlert();
     Portal.openModal('customer-modal');
     document.getElementById('cust-name').focus();
@@ -380,6 +395,9 @@
       var name = document.getElementById('cust-name').value.trim();
       var phone = document.getElementById('cust-phone').value.trim();
       var status = document.getElementById('cust-status').value || 'Active';
+      var email = document.getElementById('cust-email').value.trim();
+      var dob = document.getElementById('cust-dob').value.trim();
+      var address = document.getElementById('cust-address').value.trim();
       if (!name) return showCustAlert('Customer name is required.');
       if (!phone) return showCustAlert('Phone number is required.');
 
@@ -387,6 +405,9 @@
         name: name,
         phone: phone,
         status: status,
+        email: email || null,
+        dob: dob || null,
+        address: address || null,
       };
       if (custSaveBtn) { custSaveBtn.disabled = true; custSaveBtn.textContent = 'Saving…'; }
       var req = editingCustomerId

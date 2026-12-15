@@ -161,12 +161,13 @@
 
   var modLocPicker = null;
   var editingLoc = null;
+  var initialModMasterName = '';
   var modMasterToggle = document.getElementById('mod_update_master');
-  if (modMasterToggle) {
-    modMasterToggle.addEventListener('change', function () {
-      document.getElementById('mod_name').disabled = Boolean(editingLoc && !modMasterToggle.checked);
-    });
+  function syncModMasterAutoCheck() {
+    if (!editingLoc || !modMasterToggle) return;
+    modMasterToggle.checked = String(document.getElementById('mod_name').value || '').trim() !== initialModMasterName;
   }
+  document.getElementById('mod_name').addEventListener('input', syncModMasterAutoCheck);
 
   function openModifierFormModal(mod, locationObj) {
     editingId = mod ? mod.id : null;
@@ -186,18 +187,19 @@
 
     var masterWrap = document.getElementById('mod-update-master-wrap');
     var locPickerEl = document.getElementById('modifier-location-picker');
+    document.getElementById('mod_name').disabled = false;
     if (editingLoc) {
+      initialModMasterName = String(document.getElementById('mod_name').value || '').trim();
       if (masterWrap) masterWrap.style.display = '';
       if (modMasterToggle) modMasterToggle.checked = false;
-      document.getElementById('mod_name').disabled = true;
       modLocPicker = null;
       if (locPickerEl) {
         locPickerEl.innerHTML = '';
         locPickerEl.style.display = 'none';
       }
     } else {
+      initialModMasterName = '';
       if (masterWrap) masterWrap.style.display = 'none';
-      document.getElementById('mod_name').disabled = false;
       if (locPickerEl) locPickerEl.style.display = '';
       modLocPicker = Portal.LocationPicker.mount('modifier-location-picker', {
         mode: 'multi',
@@ -207,8 +209,7 @@
       });
     }
     Portal.openModal('modifier-modal');
-    if (!editingLoc) document.getElementById('mod_name').focus();
-    else document.getElementById('mod_price').focus();
+    document.getElementById('mod_name').focus();
   }
 
   function openModal(mod) {
@@ -278,7 +279,7 @@
     var rawPrice = String(document.getElementById('mod_price').value || '').trim();
     var numericPrice = Number(rawPrice);
     var statusVal = document.getElementById('mod_status').value === 'Inactive' ? 'Inactive' : 'Active';
-    var isMasterAllowed = !editingLoc || (modMasterToggle && modMasterToggle.checked);
+    var isMasterAllowed = !editingLoc || (cleanName !== initialModMasterName) || Boolean(modMasterToggle && modMasterToggle.checked);
 
     if (isMasterAllowed && !cleanName) {
       showAlert('Modifier Name is required.');

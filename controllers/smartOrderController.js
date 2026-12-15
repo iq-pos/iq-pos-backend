@@ -10,10 +10,14 @@ const {
   fetchTaxesForBusiness,
   fetchTaxGroupsForBusiness,
   getBusinessTaxConfig,
+  getProductTaxFeatureState,
+  deriveLocationTaxMode,
+  formatProductTaxFields,
 } = require('../utils/taxHelper');
 const {
   attachModifierSetsToFormattedProducts,
 } = require('../utils/modifierHelper');
+const { attachVariationsToProducts } = require('../utils/variationHelper');
 const {
   PRODUCT_OVERRIDE_COLS,
   buildEffectiveProductSelectSql,
@@ -69,6 +73,7 @@ async function hydrateSmartOrderProducts(products, businessId, { normalizeTopSel
       prod.total_sold_qty = parseInt(prod.total_sold_qty, 10) || 0;
     }
     prod.product_type = prod.product_type || 'normal';
+    Object.assign(prod, formatProductTaxFields(prod));
     prod.modifiers = [];
 
     if (prod.product_type === 'combo') {
@@ -117,6 +122,10 @@ async function hydrateSmartOrderProducts(products, businessId, { normalizeTopSel
 
   await attachModifierSetsToFormattedProducts(db, businessId, products, {
     locationId: locationId || null,
+  });
+  await attachVariationsToProducts(db, businessId, products, {
+    locationId: locationId || null,
+    activeOnly: true,
   });
   return products;
 }
@@ -301,11 +310,16 @@ async function searchSmartOrderProducts(req, res) {
           OR p.barcode LIKE ?
           OR p.subtitle LIKE ?
           OR c.name LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM product_variations pv_s
+            WHERE pv_s.product_id = p.id AND pv_s.is_deleted = 0
+              AND (pv_s.sku LIKE ? OR pv_s.barcode LIKE ? OR pv_s.combination_label LIKE ?)
+          )
         )
       ORDER BY p.name ASC
       LIMIT 50
     `;
-    params.push(wildcard, wildcard, wildcard, wildcard, wildcard);
+    params.push(wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard);
 
     const [products] = await db.execute(sql, params);
 
@@ -360,9 +374,9 @@ async function getSmartOrderQR(req, res) {
           "SELECT setting_value FROM settings WHERE setting_key = 'smart_ordering_base_url' AND business_id = ? LIMIT 1",
           [businessId]
         );
-    let baseUrl = 'http://localhost:5173';
+    let baseUrl = 'https://iq-smart-ordering.vercel.app';
     if (settingRows.length > 0 && settingRows[0].setting_value) {
-      baseUrl = settingRows[0].setting_value.replace(/\/+$/, '');
+      baseUrl = settingRows[0].setting_value.trim().replace(/\/+$/, '');
     }
 
     const bizParam = `&business_id=${encodeURIComponent(businessId)}` + (resolvedLocId ? `&location_id=${resolvedLocId}` : '');
@@ -453,6 +467,12 @@ async function getTopSellingProductsLast3Days(businessId, limit = 5, locationId 
   const stockExpr = 'COALESCE(pl_ov.stock, 0)';
   const stockStatusExpr = "COALESCE(pl_ov.stock_status, 'InStock')";
   const trackStockExpr = 'COALESCE(pl_ov.track_stock, 0)';
+  const ptEnabledExpr = 'COALESCE(pl_ov.product_tax_enabled, 0)';
+  const ptTypeExpr = 'pl_ov.product_tax_type';
+  const ptIdExpr = 'pl_ov.product_tax_id';
+  const ptGroupIdExpr = 'pl_ov.product_tax_group_id';
+  const ptNameExpr = 'pl_ov.product_tax_name';
+  const ptPctExpr = 'pl_ov.product_tax_percentage';
 
   const sql = `
     SELECT 
@@ -466,6 +486,12 @@ async function getTopSellingProductsLast3Days(businessId, limit = 5, locationId 
       ${stockExpr} AS stock,
       ${stockStatusExpr} AS stock_status,
       ${trackStockExpr} AS track_stock,
+      ${ptEnabledExpr} AS product_tax_enabled,
+      ${ptTypeExpr} AS product_tax_type,
+      ${ptIdExpr} AS product_tax_id,
+      ${ptGroupIdExpr} AS product_tax_group_id,
+      ${ptNameExpr} AS product_tax_name,
+      ${ptPctExpr} AS product_tax_percentage,
       p.brand,
       p.subtitle,
       c.name AS category_name,
@@ -490,6 +516,12 @@ async function getTopSellingProductsLast3Days(businessId, limit = 5, locationId 
       ${stockExpr},
       ${stockStatusExpr},
       ${trackStockExpr},
+      ${ptEnabledExpr},
+      ${ptTypeExpr},
+      ${ptIdExpr},
+      ${ptGroupIdExpr},
+      ${ptNameExpr},
+      ${ptPctExpr},
       p.brand,
       p.subtitle,
       c.name
@@ -778,7 +810,18 @@ async function getSmartOrderCartConfig(req, res) {
     const parsedTax = parseFloat(settingsObj.tax_percentage);
     const taxPercentage = Number.isFinite(parsedTax) ? parsedTax : 5.0;
 
-    const bizTaxCfg = await getBusinessTaxConfig(db, businessId, { locationId: resolvedLocId });
+    const [bizTaxCfg, productTaxState, smartTaxes, smartTaxGroups] = await Promise.all([
+      getBusinessTaxConfig(db, businessId, { locationId: resolvedLocId }),
+      getProductTaxFeatureState(db, businessId, resolvedLocId),
+      fetchTaxesForBusiness(db, businessId, { activeOnly: true, locationId: resolvedLocId }),
+      fetchTaxGroupsForBusiness(db, businessId, { activeOnly: true, locationId: resolvedLocId }),
+    ]);
+    const taxMode = deriveLocationTaxMode({
+      activeTaxGroup: bizTaxCfg.activeTaxGroup,
+      activeTaxGroupId: bizTaxCfg.activeTaxGroupId,
+      productBasedTaxAllowed: productTaxState.product_based_tax_allowed,
+      productBasedTaxEnabled: productTaxState.product_based_tax_enabled,
+    });
     const roundOffEnabled = settingsObj.round_off_enabled === 'true' || settingsObj.round_off_enabled === '1';
     const roundOffType = settingsObj.round_off_type || 'Round Up';
     const roundOffVal = parseFloat(settingsObj.round_off_value) || 0.05;
@@ -790,8 +833,11 @@ async function getSmartOrderCartConfig(req, res) {
       tax_percentage: bizTaxCfg.fallbackTaxPercentage,
       active_tax_group_id: bizTaxCfg.activeTaxGroupId,
       active_tax_group: bizTaxCfg.activeTaxGroup,
-      taxes: await fetchTaxesForBusiness(db, businessId, { activeOnly: true, locationId: resolvedLocId }),
-      tax_groups: await fetchTaxGroupsForBusiness(db, businessId, { activeOnly: true, locationId: resolvedLocId }),
+      product_based_tax_allowed: productTaxState.product_based_tax_allowed,
+      product_based_tax_enabled: productTaxState.product_based_tax_enabled,
+      tax_mode: taxMode,
+      taxes: smartTaxes,
+      tax_groups: smartTaxGroups,
       round_off_enabled: roundOffEnabled,
       round_off_type: roundOffType,
       round_off_value: roundOffVal,

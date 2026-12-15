@@ -58,11 +58,16 @@ const {
   ensureDynamicQrSchema,
   ensureQrOrderTypeSchema,
   ensureMultiTaxSchema,
+  ensureProductWiseTaxSchema,
+  ensureProductVariationsSchema,
   ensureCustomerPointsSchema,
   ensureTransactionsSchema,
   ensureModifierSetsSchema,
   ensureSalesCommissionSchema,
   ensureLocationSchema,
+  ensureOfflinePosSchema,
+  ensureOfflinePosIndexes,
+  ensureDeliverySchema,
 } = require('./config/ensureSchema');
 const cryptoUtil = require('./utils/cryptoUtil');
 const { requireAuth } = require('./middleware/requireAuth');
@@ -195,10 +200,14 @@ app.use('/api/taxes', requireBusinessId, requireLocationId, taxRoutes);
 
 const modifierRoutes = require('./routes/modifierRoutes');
 const modifierSetRoutes = require('./routes/modifierSetRoutes');
+const variationRoutes = require('./routes/variationRoutes');
 const salesCommissionRoutes = require('./routes/salesCommissionRoutes');
+const deliveryRoutes = require('./routes/deliveryRoutes');
 app.use('/api/modifiers', requireBusinessId, requireLocationId, modifierRoutes);
 app.use('/api/modifier-sets', requireBusinessId, requireLocationId, modifierSetRoutes);
+app.use('/api/variations', requireBusinessId, requireLocationId, variationRoutes);
 app.use('/api/sales-commission', requireBusinessId, requireLocationId, salesCommissionRoutes);
+app.use('/api/delivery', requireBusinessId, requireLocationId, deliveryRoutes);
 
 // ── Report Email Sending (Protected & Multi-part upload) ──────
 const reportUpload = multer({
@@ -210,6 +219,14 @@ app.post('/api/reports/send-email', requireBusinessId, requireLocationId, report
 // ── Health check ─────────────────────────────────────
 app.get('/', (req, res) => {
   res.json({ message: '🚀 POS Flutter Backend is running', status: 'OK' });
+});
+
+app.get('/api/health', (req, res) => {
+  res.status(200).json({
+    success: true,
+    status: 'OK',
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // ── 404 handler ──────────────────────────────────────
@@ -287,11 +304,16 @@ server.listen(PORT, async () => {
   await ensureDynamicQrSchema();
   // Multi-tax configuration, tax groups, and order tax snapshot schema
   await ensureMultiTaxSchema();
+  await ensureProductWiseTaxSchema();
+  await ensureModifierSetsSchema();
+  await ensureProductVariationsSchema();
   await ensureCustomerPointsSchema();
   await ensureSalesCommissionSchema();
+  await ensureDeliverySchema();
+  await ensureOfflinePosSchema();
   await ensureTransactionsSchema();
-  await ensureModifierSetsSchema();
   await ensureLocationSchema();
+  await ensureOfflinePosIndexes();
 });
 
 

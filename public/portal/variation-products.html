@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Add Variation Product · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Add Variation Product</h2>
+          <p>Search an existing product to attach variations &amp; barcodes, or create a brand-new product with variations.</p>
+        </div>
+        <div class="head-actions">
+          <a class="btn btn-secondary" href="variations.html" style="text-decoration:none;">Manage Attributes</a>
+          <a class="btn btn-secondary" href="products.html" style="text-decoration:none;">Back to Products</a>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+        <button type="button" class="btn btn-primary" id="mode-attach-btn">Attach to Existing Product</button>
+        <button type="button" class="btn btn-secondary" id="mode-create-btn">Create New Variation Product</button>
+      </div>
+
+      <div id="vp-attach-pane">
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <h3>Step 1: Search Product &amp; Select Variations</h3>
+            <div class="search-box" style="width:320px;max-width:100%;">
+              <input id="vp-search-input" type="text" placeholder="Search product name, SKU, or barcode…" />
+            </div>
+          </div>
+          <div id="vp-search-results" style="padding:0 20px 18px;"></div>
+        </div>
+
+        <div class="card" id="vp-selected-card" style="padding:18px 20px;display:none;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
+            <div>
+              <h3 id="vp-selected-title" style="margin:0;font-size:16px;"></h3>
+              <div id="vp-selected-meta" style="font-size:12.5px;color:#64748b;margin-top:3px;"></div>
+            </div>
+            <button type="button" class="btn btn-primary" id="vp-save-existing-btn">Save Variations</button>
+          </div>
+          <div class="alert alert-error" id="vp-attach-alert"></div>
+          <div id="vp-attach-builder-host"></div>
+        </div>
+      </div>
+
+      <div id="vp-create-pane" style="display:none;">
+        <div class="card" style="padding:20px;">
+          <h3 style="margin:0 0 14px;font-size:16px;">Create New Product with Variations</h3>
+          <div class="alert alert-error" id="vp-create-alert"></div>
+          <form id="vp-create-form">
+            <div class="field-row">
+              <div class="field">
+                <label for="vp-new-name">Product Name *</label>
+                <input type="text" id="vp-new-name" placeholder="e.g. Classic Polo T-Shirt" maxlength="150" required />
+              </div>
+              <div class="field">
+                <label for="vp-new-category">Category</label>
+                <select id="vp-new-category"><option value="">No category</option></select>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="vp-new-price">Default Base Price *</label>
+                <input type="number" step="0.01" min="0" id="vp-new-price" placeholder="0.00" required />
+              </div>
+              <div class="field">
+                <label for="vp-new-sku">Parent SKU / Barcode (Optional)</label>
+                <input type="text" id="vp-new-sku" placeholder="Optional base SKU" maxlength="100" />
+              </div>
+            </div>
+
+            <div id="vp-create-loc-picker" style="margin-bottom:14px;"></div>
+            <div id="vp-create-builder-host"></div>
+
+            <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
+              <button type="button" class="btn btn-secondary" id="vp-create-reset-btn">Reset</button>
+              <button type="submit" class="btn btn-primary" id="vp-create-submit-btn">Create Variation Product</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/variation-builder.js"></script>
+  <script src="js/variation-products.js"></script>
+</body>
+</html>

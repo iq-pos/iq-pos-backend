@@ -14,7 +14,7 @@ function buildCombinedAnalyticsSourceSql(req = {}) {
       'orders' AS source_table,
       id, business_id, order_status, order_type, subtotal, discount_amount,
       coupon_discount_amount, refunded_subtotal, refunded_discount_amount,
-      refunded_coupon_amount, tax_amount, applied_coupon_id, tax_percentage,
+      refunded_coupon_amount, tax_amount, tax_breakdown, applied_coupon_id, tax_percentage,
       grand_total, refunded_tax_amount, total_refunded_amount, created_at
     FROM orders
     WHERE business_id = ? AND created_at >= ? AND created_at <= ?${ordLoc.clause}
@@ -24,7 +24,7 @@ function buildCombinedAnalyticsSourceSql(req = {}) {
       'transactions' AS source_table,
       t.id, t.business_id, t.order_status, t.order_type, t.subtotal, t.discount_amount,
       t.coupon_discount_amount, t.refunded_subtotal, t.refunded_discount_amount,
-      t.refunded_coupon_amount, t.tax_amount, t.applied_coupon_id, t.tax_percentage,
+      t.refunded_coupon_amount, t.tax_amount, t.tax_breakdown, t.applied_coupon_id, t.tax_percentage,
       t.grand_total, t.refunded_tax_amount, t.total_refunded_amount, t.created_at
     FROM transactions t
     WHERE t.business_id = ? AND t.created_at >= ? AND t.created_at <= ?${txLoc.clause}
@@ -105,7 +105,7 @@ async function getAnalyticsData(req, res) {
             WHEN source_table = 'orders' AND order_status = 'Completed' THEN 
               GREATEST(0,
                 (CASE 
-                  WHEN tax_amount IS NOT NULL AND tax_amount > 0 THEN tax_amount
+                  WHEN tax_amount IS NOT NULL AND (tax_amount > 0 OR tax_breakdown IS NOT NULL) THEN tax_amount
                   WHEN applied_coupon_id IS NOT NULL OR COALESCE(coupon_discount_amount, 0) > 0 THEN COALESCE(tax_amount, 0)
                   WHEN tax_percentage IS NOT NULL AND tax_percentage > 0 THEN ROUND(GREATEST(0, subtotal - COALESCE(discount_amount, 0)) * (tax_percentage / 100.0), 2)
                   WHEN grand_total > GREATEST(0, subtotal - COALESCE(discount_amount, 0)) THEN ROUND(grand_total - GREATEST(0, subtotal - COALESCE(discount_amount, 0)), 2)
@@ -193,7 +193,7 @@ async function getAnalyticsData(req, res) {
             WHEN source_table = 'orders' AND order_status = 'Completed' THEN 
               GREATEST(0,
                 (CASE 
-                  WHEN tax_amount IS NOT NULL AND tax_amount > 0 THEN tax_amount
+                  WHEN tax_amount IS NOT NULL AND (tax_amount > 0 OR tax_breakdown IS NOT NULL) THEN tax_amount
                   WHEN applied_coupon_id IS NOT NULL OR COALESCE(coupon_discount_amount, 0) > 0 THEN COALESCE(tax_amount, 0)
                   WHEN tax_percentage IS NOT NULL AND tax_percentage > 0 THEN ROUND(GREATEST(0, subtotal - COALESCE(discount_amount, 0)) * (tax_percentage / 100.0), 2)
                   WHEN grand_total > GREATEST(0, subtotal - COALESCE(discount_amount, 0)) THEN ROUND(grand_total - GREATEST(0, subtotal - COALESCE(discount_amount, 0)), 2)

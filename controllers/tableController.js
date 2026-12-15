@@ -33,7 +33,7 @@ async function getBaseSmartOrderingUrl(businessId, locationId = null) {
       return rows[0].setting_value.replace(/\/+$/, '');
     }
   } catch (_) { }
-  return 'http://localhost:5173';
+  return 'https://iq-smart-ordering.vercel.app';
 }
 
 /** Helper to construct Table QR URL with tableId, business_id, and location_id */
@@ -450,7 +450,7 @@ async function createDynamicTableQR(req, res) {
 
     let baseUrl = await getBaseSmartOrderingUrl(businessId, table.location_id || null);
     const bodyBaseUrl = typeof req.body?.base_url === 'string' ? req.body.base_url.trim().replace(/\/+$/, '') : '';
-    if ((!baseUrl || baseUrl === 'http://localhost:5173') && /^https?:\/\//i.test(bodyBaseUrl)) {
+    if ((!baseUrl || baseUrl === 'https://iq-smart-ordering.vercel.app') && /^https?:\/\//i.test(bodyBaseUrl)) {
       baseUrl = bodyBaseUrl;
     }
 

@@ -1,6 +1,8 @@
 const db = require('../config/db');
 const { formatProductServingSchedule } = require('../utils/servingScheduleHelper');
+const { formatProductTaxFields } = require('../utils/taxHelper');
 const { attachModifierSetsToFormattedProducts } = require('../utils/modifierHelper');
+const { attachVariationsToProducts } = require('../utils/variationHelper');
 const {
   PRODUCT_OVERRIDE_COLS,
   buildDefaultOverrideJoinSql,
@@ -70,8 +72,12 @@ async function formatProduct(p, options = {}) {
   product.product_type = product.product_type || 'normal';
   product.stock_status = normalizeStockStatus(product.stock_status);
   product.image_url = normalizeImageUrl(product.image_url);
+  Object.assign(product, formatProductTaxFields(product));
 
   product.modifiers = [];
+  product.has_variations = Boolean(product.has_variations);
+  product.variations = [];
+  product.variation_attributes = [];
 
   if (product.product_type === 'combo') {
     product.combo_items = await getComboItemsForProduct(product.id, options.locationId || null);
@@ -207,9 +213,14 @@ async function getProductsByCategory(req, res) {
     if (search && String(search).trim() !== '') {
       const term = `%${String(search).trim()}%`;
       whereClauses.push(
-        '(p.name LIKE ? OR p.sku LIKE ? OR p.brand LIKE ? OR p.subtitle LIKE ? OR p.barcode LIKE ?)'
+        `(p.name LIKE ? OR p.sku LIKE ? OR p.brand LIKE ? OR p.subtitle LIKE ? OR p.barcode LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM product_variations pv_s
+            WHERE pv_s.product_id = p.id AND pv_s.is_deleted = 0
+              AND (pv_s.sku LIKE ? OR pv_s.barcode LIKE ? OR pv_s.combination_label LIKE ?)
+          ))`
       );
-      queryParams.push(term, term, term, term, term);
+      queryParams.push(term, term, term, term, term, term, term, term);
     }
 
     if (status && (status === 'Active' || status === 'Inactive')) {
@@ -251,6 +262,11 @@ async function getProductsByCategory(req, res) {
     );
     await attachModifierSetsToFormattedProducts(db, businessId, formattedProducts, {
       locationId: readLocId,
+    });
+    await attachVariationsToProducts(db, businessId, formattedProducts, {
+      locationId: readLocId,
+      allowedLocationIds: req.locationScope === 'all' ? req.locationIds || [] : null,
+      includeLocationOverrides: true,
     });
     const totalPages = Math.ceil(total / limitNum) || 1;
 

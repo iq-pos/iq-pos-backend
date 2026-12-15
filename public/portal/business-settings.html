@@ -481,6 +481,22 @@
                 </div>
               </div>
 
+              <div id="product-based-tax-wrap" class="form-group" style="display: none; margin-top: 18px; padding: 14px; border-radius: 10px; border: 1px solid #d1fae5; background: #f0fdf4;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+                  <div>
+                    <label for="product-based-tax-toggle" style="margin-bottom: 2px;">Product-Based Tax</label>
+                    <div class="form-help" style="margin-top: 0;">
+                      When enabled, products with an individual tax override use ONLY their own tax. Unconfigured products fall back to the active Tax Group or Overall Tax above.
+                    </div>
+                  </div>
+                  <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; white-space: nowrap; margin: 0;">
+                    <input type="checkbox" id="product-based-tax-toggle" />
+                    <span id="product-based-tax-state-label">Disabled</span>
+                  </label>
+                </div>
+                <div id="tax-mode-summary" style="margin-top: 8px; font-size: 12px; font-weight: 600; color: #047857;"></div>
+              </div>
+
               <div style="margin-top: 24px;">
                 <button type="submit" class="btn btn-primary" id="btn-save-tax">
                   Save Tax Configuration

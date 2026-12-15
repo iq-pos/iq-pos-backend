@@ -260,6 +260,8 @@
       if (orderType === 'DineIn') {
         tableCustomer = ord.table_name || 'Dine-In';
         if (ord.floor_name) tableCustomer += ' (' + ord.floor_name + ')';
+      } else if (orderType === 'Delivery') {
+        tableCustomer = ord.customer_name || 'Delivery Customer';
       } else if (ord.customer_name) {
         tableCustomer = ord.customer_name;
       }
@@ -327,7 +329,9 @@
             escapeHtml(tableCustomer) +
           '</td>' +
           '<td>' +
-            '<span class="badge-type-pill">' + (orderType === 'DineIn' ? 'DINE-IN' : 'TAKEAWAY') + '</span>' +
+            '<span class="badge-type-pill">' +
+              (orderType === 'DineIn' ? 'DINE-IN' : orderType === 'Delivery' ? 'DELIVERY' : 'TAKEAWAY') +
+            '</span>' +
           '</td>' +
           '<td>' + discountDisplay + '</td>' +
           '<td>' + statusBadges + '</td>' +
@@ -494,6 +498,9 @@
       locationDesc = 'Dine-In';
       if (order.floor_name) locationDesc += ' · ' + order.floor_name;
       if (order.table_name) locationDesc += ' · ' + order.table_name;
+    } else if (orderType === 'Delivery') {
+      locationDesc = 'Food Delivery';
+      if (order.delivery_partner_name) locationDesc += ' · Rider: ' + order.delivery_partner_name;
     }
 
     var metaHtml =
@@ -517,6 +524,15 @@
           '</span>' +
           (order.customer_name ? '<span>Customer: <strong>' + escapeHtml(order.customer_name) + '</strong></span>' : '') +
         '</div>' +
+        (orderType === 'Delivery'
+          ? '<div class="drawer-meta-row" style="font-size:12px; color:var(--text); margin-top:4px; flex-wrap:wrap; gap:8px;">' +
+              (order.delivery_address ? '<span>Address: <strong>' + escapeHtml(order.delivery_address) + '</strong></span>' : '') +
+              (order.delivery_partner_name
+                ? '<span>Partner: <strong>' + escapeHtml(order.delivery_partner_name) + '</strong>' +
+                    (order.delivery_partner_phone ? ' (' + escapeHtml(order.delivery_partner_phone) + ')' : '') + '</span>'
+                : '') +
+            '</div>'
+          : '') +
       '</div>';
 
     // Items list
@@ -608,7 +624,10 @@
         '<div class="breakdown-row">' +
           '<span>Subtotal</span>' +
           '<span class="val">' + formatMoney(subtotal) + '</span>' +
-        '</div>';
+        '</div>' +
+        (orderType === 'Delivery' && parseFloat(order.delivery_fee) > 0
+          ? '<div class="breakdown-row"><span>Delivery Fee</span><span class="val">+ ' + formatMoney(parseFloat(order.delivery_fee) || 0) + '</span></div>'
+          : '');
 
     if (normalDiscount > 0) {
       breakdownHtml +=
@@ -626,12 +645,15 @@
         '</div>';
     }
 
-    var hasDetailedOrigTax = origTaxBk.length > 0 && (origTaxBk.length > 1 || origTaxBk.some(function (t) { return !t.is_default; }));
+    var hasDetailedOrigTax = origTaxBk.length > 0 && (origTaxBk.length > 1 || origTaxBk.some(function (t) { return !t.is_default || t.tax_source === 'product_wise'; }));
     if (hasDetailedOrigTax) {
       origTaxBk.forEach(function (t) {
         var tAmt = parseFloat(t.tax_amount) || 0;
         var tPct = parseFloat(t.percentage);
-        var label = (t.name || 'Tax') + (isFinite(tPct) && tPct > 0 ? ' (' + parseFloat(tPct.toFixed(4)) + '%)' : '');
+        var pctText = isFinite(tPct) && tPct > 0
+          ? ' (' + parseFloat(tPct.toFixed(4)) + '%)'
+          : (t.tax_source === 'product_wise' ? ' (0% Exempt)' : '');
+        var label = (t.name || 'Tax') + pctText;
         breakdownHtml +=
           '<div class="breakdown-row">' +
             '<span>' + escapeHtml(label) + '</span>' +
@@ -677,12 +699,15 @@
     if (order.remaining_summary && totalRefunded > 0) {
       var rem = order.remaining_summary;
       var remTaxBk = Array.isArray(order.remaining_tax_breakdown) ? order.remaining_tax_breakdown : [];
-      var hasDetailedRemTax = remTaxBk.length > 0 && (remTaxBk.length > 1 || remTaxBk.some(function (t) { return !t.is_default; }));
+      var hasDetailedRemTax = remTaxBk.length > 0 && (remTaxBk.length > 1 || remTaxBk.some(function (t) { return !t.is_default || t.tax_source === 'product_wise'; }));
       var remTaxHtml = '';
       if (hasDetailedRemTax) {
         remTaxBk.forEach(function (t) {
           var tPct = parseFloat(t.percentage);
-          var label = 'Rem. ' + (t.name || 'Tax') + (isFinite(tPct) && tPct > 0 ? ' (' + parseFloat(tPct.toFixed(4)) + '%)' : '');
+          var remPctText = isFinite(tPct) && tPct > 0
+            ? ' (' + parseFloat(tPct.toFixed(4)) + '%)'
+            : (t.tax_source === 'product_wise' ? ' (0% Exempt)' : '');
+          var label = 'Rem. ' + (t.name || 'Tax') + remPctText;
           remTaxHtml += '<div class="breakdown-row" style="font-size:12px;"><span>' + escapeHtml(label) + '</span><span class="val">+ ' + formatMoney(t.tax_amount) + '</span></div>';
         });
       } else if (rem.tax_amount > 0) {
@@ -1177,7 +1202,7 @@
     var origTaxBk = Array.isArray(snap.originalTaxBreakdown) ? snap.originalTaxBreakdown : [];
     var redTaxBk = Array.isArray(snap.currentReductionTaxBreakdown) ? snap.currentReductionTaxBreakdown : [];
     var remTaxBk = Array.isArray(snap.newRemainingTaxBreakdown) ? snap.newRemainingTaxBreakdown : [];
-    var hasDetailedTax = origTaxBk.length > 0 && (origTaxBk.length > 1 || origTaxBk.some(function (t) { return !t.is_default; }));
+    var hasDetailedTax = origTaxBk.length > 0 && (origTaxBk.length > 1 || origTaxBk.some(function (t) { return !t.is_default || t.tax_source === 'product_wise'; }));
 
     var couponType = (refundState.order.coupon_type ||
       (refundState.order.coupon_details && refundState.order.coupon_details.coupon_type) ||
@@ -1236,7 +1261,10 @@
         var rVal = redTaxBk[idx] ? (parseFloat(redTaxBk[idx].tax_amount) || 0) : 0;
         var remVal = remTaxBk[idx] ? (parseFloat(remTaxBk[idx].tax_amount) || 0) : 0;
         var tPctNum = parseFloat(tOrig.percentage);
-        var label = (tOrig.name || 'Tax') + (isFinite(tPctNum) && tPctNum > 0 ? ' (' + parseFloat(tPctNum.toFixed(4)) + '%)' : '');
+        var pctLabel = isFinite(tPctNum) && tPctNum > 0
+          ? ' (' + parseFloat(tPctNum.toFixed(4)) + '%)'
+          : (tOrig.tax_source === 'product_wise' ? ' (0% Exempt)' : '');
+        var label = (tOrig.name || 'Tax') + pctLabel;
         html += rowHtml(label, oVal, rVal, remVal);
       });
     } else if (orig.taxAmount > 0 || red.taxAmount > 0 || taxPct > 0) {
@@ -1386,7 +1414,8 @@
 
     var curSub = getSelectedRefundSubtotal();
     var allRefunded = isFinishingAllItems();
-    var snap = window.RefundCalculator.computeSnapshot(refundState.order, curSub, allRefunded);
+    var selectedRefundItems = getSelectedRefundItemsList();
+    var snap = window.RefundCalculator.computeSnapshot(refundState.order, curSub, allRefunded, selectedRefundItems);
     var red = snap.currentReduction;
     var totalUnits = getSelectedRefundUnits();
 

@@ -51,6 +51,8 @@
       children: [
         { key: 'categories', label: 'Category Management', href: 'categories.html' },
         { key: 'products', label: 'Product Inventory', href: 'products.html' },
+        { key: 'variations', label: 'Create Variation', href: 'variations.html' },
+        { key: 'variation-products', label: 'Add Variation Product', href: 'variation-products.html' },
         { key: 'modifiers', label: 'Add Modifier', href: 'modifiers.html' },
         { key: 'modifier-sets', label: 'Modifier Set', href: 'modifier-sets.html' },
       ],
@@ -65,6 +67,15 @@
       children: [
         { key: 'sales-commission', label: 'Business Sales Commission Configuration', href: 'sales-commission.html' },
         { key: 'commission-groups', label: 'Commission Groups', href: 'commission-groups.html' },
+      ],
+    },
+    {
+      key: 'food-delivery',
+      label: 'Food Delivery',
+      icon: '🚚',
+      children: [
+        { key: 'delivery-partners', label: 'Delivery Partners', href: 'delivery-partners.html' },
+        { key: 'delivery-config', label: 'Delivery Configurations', href: 'delivery-config.html' },
       ],
     },
     { key: 'users', label: 'Users', href: 'users.html', icon: '👤' },
@@ -363,6 +374,8 @@
     'smart-ordering': true,
     'smart-ordering-qr': true,
     'smart-ordering-config': true,
+    'delivery-partners': true,
+    'delivery-config': true,
     'sales-commission': true,
   };
 
@@ -1091,6 +1104,7 @@
     open: function (opts) {
       opts = opts || {};
       return new Promise(function (resolve) {
+        function showWithLocs() {
         var record = opts.record || {};
         var allLocs = global.Portal.Location ? global.Portal.Location.list() : [];
         var assignedIds = Array.isArray(record.location_ids) && record.location_ids.length > 0
@@ -1456,6 +1470,13 @@
         renderPopup();
         document.addEventListener('keydown', onKey);
         document.body.appendChild(backdrop);
+        }
+
+        if (global.Portal.Location && typeof global.Portal.Location.ready === 'function') {
+          global.Portal.Location.ready().then(showWithLocs);
+        } else {
+          showWithLocs();
+        }
       });
     },
   };

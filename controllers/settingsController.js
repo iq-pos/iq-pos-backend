@@ -7,6 +7,11 @@ const {
 } = require('../utils/qrOrderTypeHelper');
 const {
   ACTIVE_TAX_GROUP_KEY,
+  PRODUCT_BASED_TAX_ENABLED_KEY,
+  parseBoolSettingFlag,
+  deriveLocationTaxMode,
+  isProductTaxModuleAllowed,
+  getProductTaxFeatureState,
   fetchTaxesForBusiness,
   fetchTaxGroupsForBusiness,
   getBusinessTaxConfig,
@@ -35,6 +40,69 @@ const {
   resolveWriteLocationIds,
   getDefaultLocationForBusiness,
 } = require('../utils/locationValidator');
+
+const KDS_SYNC_WINDOW_MINUTES_KEY = 'kds_sync_window_minutes';
+const DIRECT_CLOSE_TICKET_KEY = 'direct_close_ticket';
+
+/**
+ * Parses `kds_sync_window_minutes`: 0 means "All Orders", positive ints
+ * define the lookback window in minutes (defaults to 15 when unset/invalid).
+ */
+function parseKdsSyncWindowMinutes(raw, fallback = 15) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const n = parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+}
+
+/**
+ * Parses `direct_close_ticket` boolean flag ("Close Kitchen Ticket When Order Is
+ * Completed" for Dine-In orders; defaults to true).
+ */
+function parseDirectCloseTicket(raw, fallback = true) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  return parseBooleanSetting(raw, fallback);
+}
+
+/**
+ * Reads KDS sync window and Direct Close Ticket settings for a business/location.
+ */
+async function getKdsAndTicketSettings(runner, businessId, locationId = null) {
+  const bId = String(businessId || '').trim();
+  if (!bId) {
+    return { kds_sync_window_minutes: 15, direct_close_ticket: true };
+  }
+  let loc = locationId != null ? Number(locationId) : null;
+  if (!loc || !Number.isFinite(loc) || loc <= 0) {
+    const defLoc = await getDefaultLocationForBusiness(bId, runner);
+    loc = defLoc ? Number(defLoc.id) : 0;
+  }
+
+  const [rows] = await runner.execute(
+    `SELECT setting_key, setting_value
+       FROM settings
+      WHERE business_id = ?
+        AND location_id IN (?, 0)
+        AND setting_key IN (?, ?)
+      ORDER BY location_id DESC`,
+    [bId, loc, KDS_SYNC_WINDOW_MINUTES_KEY, DIRECT_CLOSE_TICKET_KEY]
+  );
+
+  const map = {};
+  for (const r of rows) {
+    if (map[r.setting_key] === undefined) {
+      map[r.setting_key] = r.setting_value;
+    }
+  }
+  return {
+    kds_sync_window_minutes: parseKdsSyncWindowMinutes(map[KDS_SYNC_WINDOW_MINUTES_KEY], 15),
+    direct_close_ticket: parseDirectCloseTicket(map[DIRECT_CLOSE_TICKET_KEY], true),
+  };
+}
 
 async function resolveReadLocationId(req, businessId) {
   if (req.locationScope === 'single' && req.locationId) {
@@ -71,14 +139,34 @@ async function getSettings(req, res) {
     settingsObj[QR_ORDER_TYPE_KEY] = String(qrOrderType);
 
     const customerCfg = applyCustomerSettingsDefaults(settingsObj);
+    const kdsSyncWindowMinutes = parseKdsSyncWindowMinutes(settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY], 15);
+    const directCloseTicket = parseDirectCloseTicket(settingsObj[DIRECT_CLOSE_TICKET_KEY], true);
+    settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY] = String(kdsSyncWindowMinutes);
+    settingsObj[DIRECT_CLOSE_TICKET_KEY] = directCloseTicket ? 'true' : 'false';
 
-    const [bizTaxCfg, taxes, taxGroups, pointsCfg, salesCommissionEnabled] = await Promise.all([
+    const [
+      bizTaxCfg,
+      taxes,
+      taxGroups,
+      pointsCfg,
+      salesCommissionEnabled,
+      productTaxState,
+    ] = await Promise.all([
       getBusinessTaxConfig(db, businessId, { locationId }),
       fetchTaxesForBusiness(db, businessId, { activeOnly: true, locationId }),
       fetchTaxGroupsForBusiness(db, businessId, { activeOnly: true, locationId }),
       getBusinessPointsConfig(db, businessId, locationId),
       isCommissionEnabledInDb(db, businessId, locationId).catch(() => false),
+      getProductTaxFeatureState(db, businessId, locationId),
     ]);
+
+    const taxMode = deriveLocationTaxMode({
+      activeTaxGroup: bizTaxCfg.activeTaxGroup,
+      activeTaxGroupId: bizTaxCfg.activeTaxGroupId,
+      productBasedTaxAllowed: productTaxState.product_based_tax_allowed,
+      productBasedTaxEnabled: productTaxState.product_based_tax_enabled,
+    });
+    settingsObj[PRODUCT_BASED_TAX_ENABLED_KEY] = productTaxState.product_based_tax_enabled ? 'true' : 'false';
 
     settingsObj[POINTS_VALUE_KEY] = String(pointsCfg.points_value);
     settingsObj[POINTS_MIN_ORDER_AMOUNT_KEY] = pointsCfg.points_min_order_amount.toFixed(2);
@@ -91,6 +179,9 @@ async function getSettings(req, res) {
       tax_percentage: bizTaxCfg.fallbackTaxPercentage,
       active_tax_group_id: bizTaxCfg.activeTaxGroupId,
       active_tax_group: bizTaxCfg.activeTaxGroup,
+      product_based_tax_allowed: productTaxState.product_based_tax_allowed,
+      product_based_tax_enabled: productTaxState.product_based_tax_enabled,
+      tax_mode: taxMode,
       taxes,
       tax_groups: taxGroups,
       order_type: qrOrderType,
@@ -106,6 +197,8 @@ async function getSettings(req, res) {
       customer_points_enabled: customerCfg.customer_points_enabled,
       sales_commission_enabled: Boolean(salesCommissionEnabled),
       is_commission_enabled: Boolean(salesCommissionEnabled),
+      kds_sync_window_minutes: kdsSyncWindowMinutes,
+      direct_close_ticket: directCloseTicket,
       settings: settingsObj,
     });
   } catch (error) {
@@ -127,10 +220,28 @@ async function upsertSettingRow(businessId, locationId, settingKey, settingValue
 }
 
 async function saveStandardSetting(businessId, locationId, keyStr, rawVal) {
-  const defaultBool = CUSTOMER_SETTING_DEFAULTS[keyStr] ?? false;
-  const valStr = isCustomerBooleanSettingKey(keyStr)
-    ? formatBooleanSetting(rawVal, keyStr === PHONE_ONLY_KEY ? true : defaultBool)
-    : String(rawVal !== undefined && rawVal !== null ? rawVal : '').trim();
+  let valStr;
+  if (keyStr === KDS_SYNC_WINDOW_MINUTES_KEY) {
+    valStr = String(parseKdsSyncWindowMinutes(rawVal, 15));
+  } else if (keyStr === DIRECT_CLOSE_TICKET_KEY) {
+    valStr = formatBooleanSetting(rawVal, true);
+  } else if (keyStr === PRODUCT_BASED_TAX_ENABLED_KEY) {
+    const requested = parseBoolSettingFlag(rawVal, false);
+    if (requested) {
+      const allowed = await isProductTaxModuleAllowed(db, businessId, locationId);
+      if (!allowed) {
+        const err = new Error('Product-Based Tax is not enabled for this business/location.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+    valStr = requested ? 'true' : 'false';
+  } else if (isCustomerBooleanSettingKey(keyStr)) {
+    const defaultBool = CUSTOMER_SETTING_DEFAULTS[keyStr] ?? false;
+    valStr = formatBooleanSetting(rawVal, keyStr === PHONE_ONLY_KEY ? true : defaultBool);
+  } else {
+    valStr = String(rawVal !== undefined && rawVal !== null ? rawVal : '').trim();
+  }
 
   await upsertSettingRow(businessId, locationId, keyStr, valStr);
 
@@ -340,8 +451,9 @@ async function updateSetting(req, res) {
       value: savedVal,
     });
   } catch (error) {
-    if (error.statusCode === 400) {
-      return res.status(400).json({
+    const clientStatus = error.statusCode || error.status;
+    if (clientStatus === 400 || clientStatus === 403) {
+      return res.status(clientStatus).json({
         success: false,
         message: error.message,
       });
@@ -449,19 +561,39 @@ async function syncSettings(req, res) {
     const parsedTax = parseFloat(settingsObj.tax_percentage);
     const taxPercentage = Number.isFinite(parsedTax) ? parsedTax : 5.0;
 
-    const [taxes, taxGroups, bizTaxCfg, pointsCfg, salesCommissionEnabled] = await Promise.all([
+    const [
+      taxes,
+      taxGroups,
+      bizTaxCfg,
+      pointsCfg,
+      salesCommissionEnabled,
+      productTaxState,
+    ] = await Promise.all([
       fetchTaxesForBusiness(db, businessId, { activeOnly: true, locationId }),
       fetchTaxGroupsForBusiness(db, businessId, { activeOnly: true, locationId }),
       getBusinessTaxConfig(db, businessId, { locationId }),
       getBusinessPointsConfig(db, businessId, locationId),
       isCommissionEnabledInDb(db, businessId, locationId).catch(() => false),
+      getProductTaxFeatureState(db, businessId, locationId),
     ]);
+
+    const taxMode = deriveLocationTaxMode({
+      activeTaxGroup: bizTaxCfg.activeTaxGroup,
+      activeTaxGroupId: bizTaxCfg.activeTaxGroupId,
+      productBasedTaxAllowed: productTaxState.product_based_tax_allowed,
+      productBasedTaxEnabled: productTaxState.product_based_tax_enabled,
+    });
+    settingsObj[PRODUCT_BASED_TAX_ENABLED_KEY] = productTaxState.product_based_tax_enabled ? 'true' : 'false';
 
     settingsObj[POINTS_VALUE_KEY] = String(pointsCfg.points_value);
     settingsObj[POINTS_MIN_ORDER_AMOUNT_KEY] = pointsCfg.points_min_order_amount.toFixed(2);
     settingsObj[POINTS_REDEEM_AMOUNT_KEY] = pointsCfg.points_redeem_amount.toFixed(2);
 
     const customerCfg = applyCustomerSettingsDefaults(settingsObj);
+    const kdsSyncWindowMinutes = parseKdsSyncWindowMinutes(settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY], 15);
+    const directCloseTicket = parseDirectCloseTicket(settingsObj[DIRECT_CLOSE_TICKET_KEY], true);
+    settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY] = String(kdsSyncWindowMinutes);
+    settingsObj[DIRECT_CLOSE_TICKET_KEY] = directCloseTicket ? 'true' : 'false';
 
     const roundOffEnabled = settingsObj.round_off_enabled === 'true' || settingsObj.round_off_enabled === '1';
     const roundOffType = settingsObj.round_off_type || 'Round Up';
@@ -470,7 +602,7 @@ async function syncSettings(req, res) {
     const rawBaseUrl = settingsObj.smart_ordering_base_url;
     const baseUrl = rawBaseUrl && String(rawBaseUrl).trim()
       ? String(rawBaseUrl).trim().replace(/\/+$/, '')
-      : 'http://localhost:5173';
+      : 'https://iq-smart-ordering.vercel.app';
 
     const formattedTables = tables.map((t) => {
       const bizParam = `&business_id=${encodeURIComponent(businessId)}`;
@@ -492,6 +624,9 @@ async function syncSettings(req, res) {
       tax_percentage: bizTaxCfg.fallbackTaxPercentage,
       active_tax_group_id: bizTaxCfg.activeTaxGroupId,
       active_tax_group: bizTaxCfg.activeTaxGroup,
+      product_based_tax_allowed: productTaxState.product_based_tax_allowed,
+      product_based_tax_enabled: productTaxState.product_based_tax_enabled,
+      tax_mode: taxMode,
       taxes,
       tax_groups: taxGroups,
       round_off_enabled: roundOffEnabled,
@@ -510,6 +645,8 @@ async function syncSettings(req, res) {
       customer_points_enabled: customerCfg.customer_points_enabled,
       sales_commission_enabled: Boolean(salesCommissionEnabled),
       is_commission_enabled: Boolean(salesCommissionEnabled),
+      kds_sync_window_minutes: kdsSyncWindowMinutes,
+      direct_close_ticket: directCloseTicket,
       floors,
       tables: formattedTables,
       payment_methods: paymentMethods,
@@ -530,21 +667,27 @@ async function getTaxSettings(req, res) {
   try {
     const businessId = req.businessId;
     const locationId = await resolveReadLocationId(req, businessId);
-    const sql = locationId
-      ? "SELECT setting_value FROM settings WHERE setting_key = 'tax_percentage' AND business_id = ? AND location_id = ? LIMIT 1"
-      : "SELECT setting_value FROM settings WHERE setting_key = 'tax_percentage' AND business_id = ? LIMIT 1";
-    const params = locationId ? [businessId, locationId] : [businessId];
-    const [rows] = await db.execute(sql, params);
-
-    const taxPercentage = rows.length > 0 && rows[0].setting_value !== null
-      ? parseFloat(rows[0].setting_value) || 5.0
-      : 5.0;
+    const [bizTaxCfg, productTaxState] = await Promise.all([
+      getBusinessTaxConfig(db, businessId, { locationId }),
+      getProductTaxFeatureState(db, businessId, locationId),
+    ]);
+    const taxMode = deriveLocationTaxMode({
+      activeTaxGroup: bizTaxCfg.activeTaxGroup,
+      activeTaxGroupId: bizTaxCfg.activeTaxGroupId,
+      productBasedTaxAllowed: productTaxState.product_based_tax_allowed,
+      productBasedTaxEnabled: productTaxState.product_based_tax_enabled,
+    });
 
     return res.status(200).json({
       success: true,
       business_id: businessId,
       location_id: locationId,
-      tax_percentage: taxPercentage,
+      tax_percentage: bizTaxCfg.fallbackTaxPercentage,
+      active_tax_group_id: bizTaxCfg.activeTaxGroupId,
+      active_tax_group: bizTaxCfg.activeTaxGroup,
+      product_based_tax_allowed: productTaxState.product_based_tax_allowed,
+      product_based_tax_enabled: productTaxState.product_based_tax_enabled,
+      tax_mode: taxMode,
     });
   } catch (error) {
     console.error('getTaxSettings error:', error);
@@ -560,4 +703,7 @@ module.exports = {
   updateSetting,
   syncSettings,
   getTaxSettings,
+  parseKdsSyncWindowMinutes,
+  parseDirectCloseTicket,
+  getKdsAndTicketSettings,
 };

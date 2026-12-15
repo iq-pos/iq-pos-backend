@@ -1,7 +1,10 @@
 const path = require('path');
 const XLSX = require('xlsx');
 const db = require('../config/db');
-const { formatProductServingSchedule } = require('../utils/servingScheduleHelper');
+const {
+  formatProductServingSchedule,
+} = require('../utils/servingScheduleHelper');
+const { formatProductTaxFields } = require('../utils/taxHelper');
 const {
   markEntitiesUpdatedForAllTerminals,
 } = require('../utils/productSyncTracker');
@@ -952,6 +955,12 @@ async function validateExcelRowsForBusiness({
               image_url: normalizedImageUrl,
               serving_sequence: parsedSequence,
               product_type: 'normal',
+              product_tax_enabled: 0,
+              product_tax_type: null,
+              product_tax_id: null,
+              product_tax_group_id: null,
+              product_tax_name: null,
+              product_tax_percentage: null,
             }
           : null,
     });
@@ -1075,6 +1084,12 @@ async function importValidatedExcelRows({
           stock_status: payload.stock_status,
           status: payload.status,
           serving_sequence: payload.serving_sequence,
+          product_tax_enabled: payload.product_tax_enabled ?? 0,
+          product_tax_type: payload.product_tax_type ?? null,
+          product_tax_id: payload.product_tax_id ?? null,
+          product_tax_group_id: payload.product_tax_group_id ?? null,
+          product_tax_name: payload.product_tax_name ?? null,
+          product_tax_percentage: payload.product_tax_percentage ?? null,
         };
         await upsertEntityLocationOverrides(
           conn,
@@ -1135,6 +1150,12 @@ async function importValidatedExcelRows({
             stock_status: p.stock_status,
             status: p.status,
             serving_sequence: p.serving_sequence,
+            product_tax_enabled: p.product_tax_enabled ?? 0,
+            product_tax_type: p.product_tax_type ?? null,
+            product_tax_id: p.product_tax_id ?? null,
+            product_tax_group_id: p.product_tax_group_id ?? null,
+            product_tax_name: p.product_tax_name ?? null,
+            product_tax_percentage: p.product_tax_percentage ?? null,
           };
           await upsertEntityLocationOverrides(
             conn,
@@ -1275,6 +1296,7 @@ async function importValidatedExcelRows({
             price: parseFloat(row.price) || 0,
             track_stock: Boolean(row.track_stock),
             label_printer_enabled: Boolean(row.label_printer_enabled),
+            ...formatProductTaxFields(row),
             ...(originTerminalId ? { origin_terminal_id: originTerminalId } : {}),
           });
         }

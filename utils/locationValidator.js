@@ -8,6 +8,7 @@ const LOCATION_SELECT_FIELDS = `
   module_dine_in, module_quick_sale, module_analytics_dashboard,
   module_printers, module_barcode, module_email_configuration,
   module_stock_management, module_smart_ordering, module_sales_commission,
+  module_product_tax,
   created_at, updated_at
 `;
 
@@ -19,6 +20,7 @@ const LOCATION_SELECT_FIELDS_L = `
   l.module_dine_in, l.module_quick_sale, l.module_analytics_dashboard,
   l.module_printers, l.module_barcode, l.module_email_configuration,
   l.module_stock_management, l.module_smart_ordering, l.module_sales_commission,
+  l.module_product_tax,
   l.created_at, l.updated_at
 `;
 
@@ -760,6 +762,12 @@ const PRODUCT_OVERRIDE_COLS = [
   'serving_end_time',
   'serving_days',
   'serving_sequence',
+  'product_tax_enabled',
+  'product_tax_type',
+  'product_tax_id',
+  'product_tax_group_id',
+  'product_tax_name',
+  'product_tax_percentage',
 ];
 
 /**
@@ -831,14 +839,20 @@ function buildEffectiveProductSelectSql(alias = 'p', ovAlias = 'pl_ov') {
           COALESCE(${ovAlias}.label_printer_enabled, 0) AS label_printer_enabled,
           COALESCE(${ovAlias}.status, 'Active') AS status,
           COALESCE(${ovAlias}.stock_status, 'InStock') AS stock_status,
-          ${alias}.image_url, ${alias}.product_type, ${alias}.created_at,
+          ${alias}.image_url, ${alias}.product_type, ${alias}.has_variations, ${alias}.created_at,
           GREATEST(${alias}.updated_at, COALESCE(${ovAlias}.updated_at, ${alias}.updated_at)) AS updated_at,
           ${ovAlias}.serving_start_date AS serving_start_date,
           ${ovAlias}.serving_end_date AS serving_end_date,
           ${ovAlias}.serving_start_time AS serving_start_time,
           ${ovAlias}.serving_end_time AS serving_end_time,
           ${ovAlias}.serving_days AS serving_days,
-          ${ovAlias}.serving_sequence AS serving_sequence`;
+          ${ovAlias}.serving_sequence AS serving_sequence,
+          COALESCE(${ovAlias}.product_tax_enabled, 0) AS product_tax_enabled,
+          ${ovAlias}.product_tax_type AS product_tax_type,
+          ${ovAlias}.product_tax_id AS product_tax_id,
+          ${ovAlias}.product_tax_group_id AS product_tax_group_id,
+          ${ovAlias}.product_tax_name AS product_tax_name,
+          ${ovAlias}.product_tax_percentage AS product_tax_percentage`;
 }
 
 module.exports = {

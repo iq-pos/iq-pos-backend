@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Delivery Configurations · Admin Panel</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    .fdc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+    @media (max-width: 860px) { .fdc-grid { grid-template-columns: 1fr; } }
+    .fdc-card { background: #fff; border: 1.5px solid var(--border); border-radius: 16px; padding: 22px 24px; box-shadow: var(--shadow-sm); margin-bottom: 20px; }
+    .fdc-field { margin-bottom: 14px; }
+    .fdc-field label { display: block; font-size: 12.5px; font-weight: 700; color: #334155; margin-bottom: 6px; }
+    .fdc-field input, .fdc-field select { width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 9px; font-size: 14px; }
+    .fdc-banners-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+    .fdc-banner-card { border: 1.5px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #fff; }
+    .fdc-banner-img { height: 130px; width: 100%; object-fit: cover; background: #f8fafc; display: block; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside id="sidebar-root"></aside>
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h2>Delivery Configurations</h2>
+          <p>Manage Food Delivery logo, delivery fee, menu headlines, and banners for this branch (no background image).</p>
+        </div>
+        <button type="button" class="btn btn-secondary" id="btn-refresh-cfg">Refresh</button>
+      </div>
+
+      <div class="fdc-card">
+        <div style="font-size:12px; font-weight:800; color:#15803d; text-transform:uppercase;">Food Delivery Website URL</div>
+        <div id="delivery-storefront-url" style="font-size:13.5px; color:#334155; margin:6px 0 12px 0; word-break:break-all;"></div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary" id="btn-copy-url">Copy Link</button>
+          <a id="btn-open-url" href="#" target="_blank" rel="noreferrer" class="btn btn-primary" style="text-decoration:none;">Open Delivery Site</a>
+        </div>
+      </div>
+
+      <div class="fdc-grid">
+        <div class="fdc-card" style="margin-bottom:0;">
+          <h3 style="margin:0 0 8px 0;">Delivery Logo</h3>
+          <p style="font-size:13px; color:#64748b; margin:0 0 14px 0;">Displayed at the top of the Food Delivery storefront and login view.</p>
+          <div style="border:2px dashed #cbd5e1; border-radius:12px; padding:18px; text-align:center; background:#f8fafc; margin-bottom:14px;">
+            <img id="logo-preview-img" src="" alt="Logo Preview" style="max-height:110px; max-width:100%; object-fit:contain; display:none; margin:0 auto;" />
+            <div id="logo-empty-text" style="color:#64748b; font-size:13px;">No delivery logo uploaded yet.</div>
+          </div>
+          <div class="fdc-field">
+            <input type="file" id="logo-file-input" accept="image/*" />
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" id="btn-upload-logo">Upload Logo</button>
+            <button type="button" class="btn btn-secondary" id="btn-delete-logo" style="display:none;">Remove Logo</button>
+          </div>
+        </div>
+
+        <div class="fdc-card" style="margin-bottom:0;">
+          <h3 style="margin:0 0 14px 0;">Delivery Settings</h3>
+          <form id="delivery-config-form">
+            <div class="fdc-field">
+              <label for="cfg-delivery-fee">Default Delivery Fee (₹)</label>
+              <input type="number" step="0.01" min="0" id="cfg-delivery-fee" value="0" />
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 70px; gap:8px;" class="fdc-field">
+              <div>
+                <label for="cfg-heading-1">Headline Line 1</label>
+                <input type="text" id="cfg-heading-1" value="Fresh Food," />
+              </div>
+              <div>
+                <label for="cfg-color-1">Color</label>
+                <input type="color" id="cfg-color-1" value="#111827" style="height:41px; padding:3px;" />
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 70px; gap:8px;" class="fdc-field">
+              <div>
+                <label for="cfg-heading-2">Headline Line 2</label>
+                <input type="text" id="cfg-heading-2" value="Delivered Fast" />
+              </div>
+              <div>
+                <label for="cfg-color-2">Color</label>
+                <input type="color" id="cfg-color-2" value="#16a34a" style="height:41px; padding:3px;" />
+              </div>
+            </div>
+            <div class="fdc-field">
+              <label for="cfg-layout">Menu Layout</label>
+              <select id="cfg-layout">
+                <option value="layout_1">Grid Layout</option>
+                <option value="layout_2">List Layout</option>
+              </select>
+            </div>
+            <div class="fdc-field" style="display:flex; align-items:center; gap:8px;">
+              <input type="checkbox" id="cfg-active" checked style="width:auto;" />
+              <label for="cfg-active" style="margin:0;">Food Delivery Module Enabled for Location</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Configuration</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="fdc-card">
+        <h3 style="margin:0 0 8px 0;">Delivery Banners</h3>
+        <p style="font-size:13px; color:#64748b; margin:0 0 16px 0;">Add and manage banners displayed on the Food Delivery menu page.</p>
+        <form id="banner-upload-form" style="display:grid; grid-template-columns:1fr 1fr 140px auto; gap:10px; align-items:end; margin-bottom:20px;">
+          <div class="fdc-field" style="margin:0;">
+            <label for="banner-file-input">Banner Image *</label>
+            <input type="file" id="banner-file-input" accept="image/*" required />
+          </div>
+          <div class="fdc-field" style="margin:0;">
+            <label for="banner-title-input">Title (Optional)</label>
+            <input type="text" id="banner-title-input" placeholder="Weekend Special" />
+          </div>
+          <div class="fdc-field" style="margin:0;">
+            <label for="banner-order-input">Order</label>
+            <input type="number" id="banner-order-input" value="0" />
+          </div>
+          <button type="submit" class="btn btn-primary">Upload Banner</button>
+        </form>
+        <div class="fdc-banners-grid" id="banners-list"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/delivery-config.js"></script>
+</body>
+</html>

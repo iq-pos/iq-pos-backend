@@ -148,10 +148,10 @@
           <div class="field" style="margin-bottom: 12px;">
             <label for="input-base-url">Smart Ordering App Web Base URL</label>
             <div style="display: flex; gap: 10px;">
-              <input type="url" id="input-base-url" placeholder="http://localhost:5173" style="max-width: 400px;" />
+              <input type="url" id="input-base-url" placeholder="https://iq-smart-ordering.vercel.app" style="max-width: 400px;" />
               <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
             </div>
-            <span class="hint">The customer Web App URL encoded into Table QR codes (e.g., http://localhost:5173 or your deployed web address).</span>
+            <span class="hint">The customer Web App URL encoded into Table QR codes (e.g., https://iq-smart-ordering.vercel.app or your deployed web address).</span>
           </div>
 
           <div class="field" style="margin-bottom: 12px; margin-top: 16px;">
@@ -228,6 +228,20 @@
                 <option value="Inactive">Inactive</option>
               </select>
             </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="cust-email">Email (Optional)</label>
+              <input type="email" id="cust-email" placeholder="customer@example.com" maxlength="255" />
+            </div>
+            <div class="field">
+              <label for="cust-dob">Date of Birth (Optional)</label>
+              <input type="date" id="cust-dob" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="cust-address">Address (Optional)</label>
+            <textarea id="cust-address" rows="2" placeholder="Street address, area, city" maxlength="500" style="width:100%;resize:vertical;"></textarea>
           </div>
           <div id="customer-shared-note" class="hint" style="margin-top:6px;">
             Customers are shared across all business locations.

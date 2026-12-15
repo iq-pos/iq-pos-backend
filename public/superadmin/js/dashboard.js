@@ -384,6 +384,16 @@ document.addEventListener('DOMContentLoaded', () => {
       border: 'rgba(34, 197, 94, 0.3)',
       locked: false,
     },
+    {
+      key: 'module_product_tax',
+      title: 'Product-Based Tax',
+      desc: 'Per-product tax override (Custom %, Tax, or Tax Group) alongside Global Tax Group or Overall Tax.',
+      icon: 'fa-percent',
+      bg: 'rgba(14, 165, 233, 0.15)',
+      color: '#0ea5e9',
+      border: 'rgba(14, 165, 233, 0.3)',
+      locked: false,
+    },
   ];
 
   function renewalStatusClass(status) {

@@ -39,6 +39,61 @@ async function resolvePublicCustomerLocationId(req, businessId) {
 
 const JWT_SECRET = process.env.JWT_SECRET || 'iq_pos_smart_ordering_jwt_secret_key_2026';
 
+function normalizeOptionalEmail(raw) {
+  if (raw === undefined) return { provided: false, value: undefined };
+  if (raw === null || String(raw).trim() === '') return { provided: true, value: null };
+  const trimmed = String(raw).trim().substring(0, 255);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return { provided: true, error: 'Please enter a valid email address.' };
+  }
+  return { provided: true, value: trimmed };
+}
+
+function normalizeOptionalDob(raw) {
+  if (raw === undefined) return { provided: false, value: undefined };
+  if (raw === null || String(raw).trim() === '') return { provided: true, value: null };
+  const str = String(raw).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(str);
+  if (!match) {
+    return { provided: true, error: 'Date of birth must be in YYYY-MM-DD format.' };
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d ||
+    y < 1900 ||
+    dt > new Date()
+  ) {
+    return { provided: true, error: 'Please enter a valid date of birth.' };
+  }
+  return { provided: true, value: `${match[1]}-${match[2]}-${match[3]}` };
+}
+
+function normalizeOptionalAddress(raw) {
+  if (raw === undefined) return { provided: false, value: undefined };
+  if (raw === null || String(raw).trim() === '') return { provided: true, value: null };
+  return { provided: true, value: String(raw).trim().substring(0, 1000) };
+}
+
+function formatCustomerProfile(row, fallbackBusinessId = null) {
+  const out = {
+    ...row,
+    dob: row.dob ? String(row.dob).slice(0, 10) : null,
+    email: row.email || null,
+    address: row.address || null,
+    credits: parseFloat(row.credits || 0),
+    points: parseInt(row.points || 0, 10),
+  };
+  if (fallbackBusinessId !== null && !out.business_id) {
+    out.business_id = fallbackBusinessId;
+  }
+  return out;
+}
+
 /**
  * GET /api/customer/settings
  * Public endpoint returning customer authentication & customer feature configuration.
@@ -59,6 +114,7 @@ async function getCustomerSettings(req, res) {
       enable_delivery_module: cfg.enable_delivery_module,
       customer_credits_enabled: cfg.customer_credits_enabled,
       customer_points_enabled: cfg.customer_points_enabled,
+      guest_login_enabled: cfg.guest_login_enabled,
     });
   } catch (error) {
     console.error('getCustomerSettings error:', error);
@@ -75,7 +131,7 @@ async function getCustomerSettings(req, res) {
  */
 async function registerCustomer(req, res) {
   try {
-    const { name, phone, password } = req.body;
+    const { name, phone, password, dob, email, address } = req.body;
 
     if (!name || String(name).trim() === '') {
       return res.status(400).json({
@@ -113,9 +169,14 @@ async function registerCustomer(req, res) {
 
     const pubLocId = await resolvePublicCustomerLocationId(req, businessId);
 
-    // Check setting for password requirement
+    // Check setting for password requirement (Food Delivery channel always requires password)
+    const reqChannel = String(req.body?.channel || req.query?.channel || '').trim().toLowerCase();
+    const isDeliveryChannel =
+      reqChannel === 'delivery' ||
+      req.body?.require_password === true ||
+      req.body?.require_password === 'true';
     const registerWithPasswordVal = await getSettingValue(db, REGISTER_WITH_PASSWORD_KEY, 'false', businessId, pubLocId);
-    const isPasswordRequired = registerWithPasswordVal === 'true' || registerWithPasswordVal === '1';
+    const isPasswordRequired = isDeliveryChannel || registerWithPasswordVal === 'true' || registerWithPasswordVal === '1';
 
     let passwordHash = null;
     if (isPasswordRequired) {
@@ -133,19 +194,84 @@ async function registerCustomer(req, res) {
 
     // Check if phone number is already registered under this business
     const [existing] = await db.execute(
-      'SELECT id, name, phone, business_id FROM customers WHERE phone = ? AND (business_id = ? OR business_id IS NULL) LIMIT 1',
+      'SELECT id, name, phone, business_id, password_hash, dob, email, address, credits, points, status FROM customers WHERE phone = ? AND (business_id = ? OR business_id IS NULL) LIMIT 1',
       [trimmedPhone, businessId]
     );
     if (existing.length > 0) {
+      const existingRow = existing[0];
+      // Allow a passwordless customer (e.g. created on POS or QR) to set a password via Delivery Sign Up
+      if (isDeliveryChannel && !existingRow.password_hash && passwordHash) {
+        if (existingRow.status === 'Inactive') {
+          return res.status(403).json({
+            success: false,
+            message: 'Your account has been deactivated. Please contact restaurant staff.',
+          });
+        }
+        const dobNormUp = normalizeOptionalDob(dob);
+        if (dobNormUp.error) {
+          return res.status(400).json({ success: false, message: dobNormUp.error });
+        }
+        const emailNormUp = normalizeOptionalEmail(email);
+        if (emailNormUp.error) {
+          return res.status(400).json({ success: false, message: emailNormUp.error });
+        }
+        const addrNormUp = normalizeOptionalAddress(address);
+        const nextDob = dobNormUp.value ?? existingRow.dob ?? null;
+        const nextEmail = emailNormUp.value ?? existingRow.email ?? null;
+        const nextAddress = addrNormUp.value ?? existingRow.address ?? null;
+        const nextName = trimmedName || existingRow.name;
+        const effectiveBiz = existingRow.business_id || businessId;
+
+        await db.execute(
+          'UPDATE customers SET name = ?, password_hash = ?, dob = ?, email = ?, address = ?, business_id = ? WHERE id = ?',
+          [nextName, passwordHash, nextDob, nextEmail, nextAddress, effectiveBiz, existingRow.id]
+        );
+
+        const token = jwt.sign(
+          { id: existingRow.id, name: nextName, phone: trimmedPhone, business_id: effectiveBiz, type: 'customer' },
+          JWT_SECRET,
+          { expiresIn: '30d' }
+        );
+        return res.status(200).json({
+          success: true,
+          message: 'Password set and account activated for delivery.',
+          customer: formatCustomerProfile(
+            {
+              id: existingRow.id,
+              business_id: effectiveBiz,
+              name: nextName,
+              phone: trimmedPhone,
+              dob: nextDob,
+              email: nextEmail,
+              address: nextAddress,
+              credits: existingRow.credits,
+              points: existingRow.points,
+              status: existingRow.status,
+            },
+            effectiveBiz
+          ),
+          token,
+        });
+      }
       return res.status(409).json({
         success: false,
         message: 'Phone number is already registered. Please log in.',
       });
     }
 
+    const dobNorm = normalizeOptionalDob(dob);
+    if (dobNorm.error) {
+      return res.status(400).json({ success: false, message: dobNorm.error });
+    }
+    const emailNorm = normalizeOptionalEmail(email);
+    if (emailNorm.error) {
+      return res.status(400).json({ success: false, message: emailNorm.error });
+    }
+    const addrNorm = normalizeOptionalAddress(address);
+
     const [result] = await db.execute(
-      'INSERT INTO customers (name, phone, password_hash, credits, status, business_id) VALUES (?, ?, ?, 0.00, ?, ?)',
-      [trimmedName, trimmedPhone, passwordHash, 'Active', businessId]
+      'INSERT INTO customers (name, phone, password_hash, dob, email, address, credits, status, business_id) VALUES (?, ?, ?, ?, ?, ?, 0.00, ?, ?)',
+      [trimmedName, trimmedPhone, passwordHash, dobNorm.value ?? null, emailNorm.value ?? null, addrNorm.value ?? null, 'Active', businessId]
     );
 
     const customerId = result.insertId;
@@ -164,6 +290,9 @@ async function registerCustomer(req, res) {
         business_id: businessId,
         name: trimmedName,
         phone: trimmedPhone,
+        dob: dobNorm.value ?? null,
+        email: emailNorm.value ?? null,
+        address: addrNorm.value ?? null,
         credits: 0.0,
         points: 0,
         status: 'Active',
@@ -211,11 +340,16 @@ async function loginCustomer(req, res) {
       });
     }
 
+    const reqChannel = String(req.body?.channel || req.query?.channel || '').trim().toLowerCase();
+    const isDeliveryChannel =
+      reqChannel === 'delivery' ||
+      req.body?.require_password === true ||
+      req.body?.require_password === 'true';
     const pubLocId = await resolvePublicCustomerLocationId(req, businessId);
     const registerWithPasswordVal = await getSettingValue(db, REGISTER_WITH_PASSWORD_KEY, 'false', businessId, pubLocId);
-    const isPasswordRequired = registerWithPasswordVal === 'true' || registerWithPasswordVal === '1';
+    const isPasswordRequired = isDeliveryChannel || registerWithPasswordVal === 'true' || registerWithPasswordVal === '1';
 
-    let selectSql = 'SELECT id, name, phone, password_hash, credits, points, status, business_id FROM customers WHERE phone = ?';
+    let selectSql = "SELECT id, name, phone, password_hash, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, business_id FROM customers WHERE phone = ?";
     const selectParams = [trimmedPhone];
     if (businessId) {
       selectSql += ' AND (business_id = ? OR business_id IS NULL)';
@@ -248,6 +382,9 @@ async function loginCustomer(req, res) {
             business_id: effectiveBiz,
             name: trimmedName,
             phone: trimmedPhone,
+            dob: null,
+            email: null,
+            address: null,
             credits: 0.0,
             points: 0,
             status: 'Active',
@@ -306,15 +443,21 @@ async function loginCustomer(req, res) {
     return res.status(200).json({
       success: true,
       message: 'Login successful.',
-      customer: {
-        id: customer.id,
-        business_id: effectiveBiz,
-        name: customer.name,
-        phone: customer.phone,
-        credits: parseFloat(customer.credits || 0),
-        points: parseInt(customer.points || 0, 10),
-        status: customer.status,
-      },
+      customer: formatCustomerProfile(
+        {
+          id: customer.id,
+          business_id: effectiveBiz,
+          name: customer.name,
+          phone: customer.phone,
+          dob: customer.dob,
+          email: customer.email,
+          address: customer.address,
+          credits: customer.credits,
+          points: customer.points,
+          status: customer.status,
+        },
+        effectiveBiz
+      ),
       token,
     });
   } catch (error) {
@@ -351,7 +494,7 @@ async function getCustomerMe(req, res) {
     }
 
     const [rows] = await db.execute(
-      'SELECT id, name, phone, credits, points, status, created_at FROM customers WHERE id = ? LIMIT 1',
+      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, created_at FROM customers WHERE id = ? LIMIT 1",
       [payload.id]
     );
 
@@ -364,11 +507,7 @@ async function getCustomerMe(req, res) {
 
     return res.status(200).json({
       success: true,
-      customer: {
-        ...rows[0],
-        credits: parseFloat(rows[0].credits || 0),
-        points: parseInt(rows[0].points || 0, 10),
-      },
+      customer: formatCustomerProfile(rows[0]),
     });
   } catch (error) {
     return res.status(401).json({
@@ -399,9 +538,9 @@ async function getAllCustomers(req, res) {
     const params = [String(reqBiz).trim()];
 
     if (search) {
-      conditions.push('(c.name LIKE ? OR c.phone LIKE ?)');
+      conditions.push('(c.name LIKE ? OR c.phone LIKE ? OR c.email LIKE ?)');
       const wildcard = `%${search}%`;
-      params.push(wildcard, wildcard);
+      params.push(wildcard, wildcard, wildcard);
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
@@ -413,7 +552,9 @@ async function getAllCustomers(req, res) {
     const total = countRows[0] ? countRows[0].total : 0;
 
     const [customers] = await db.execute(
-      `SELECT c.id, c.business_id, c.name, c.phone, c.credits, c.points, c.status, 
+      `SELECT c.id, c.business_id, c.name, c.phone,
+              DATE_FORMAT(c.dob, '%Y-%m-%d') AS dob, c.email, c.address,
+              c.credits, c.points, c.status,
               (c.password_hash IS NOT NULL AND c.password_hash != '') AS has_password,
               c.created_at, c.updated_at 
        FROM customers c 
@@ -425,11 +566,7 @@ async function getAllCustomers(req, res) {
 
     return res.status(200).json({
       success: true,
-      customers: customers.map((c) => ({
-        ...c,
-        credits: parseFloat(c.credits || 0),
-        points: parseInt(c.points || 0, 10),
-      })),
+      customers: customers.map((c) => formatCustomerProfile(c)),
       pagination: {
         total,
         page,
@@ -467,7 +604,6 @@ async function deleteCustomer(req, res) {
       return res.status(404).json({ success: false, message: 'Customer not found.' });
     }
 
-    await db.execute('DELETE FROM customer_locations WHERE customer_id = ?', [customerId]);
     await db.execute('DELETE FROM customers WHERE id = ? AND business_id = ?', [customerId, reqBiz]);
 
     return res.status(200).json({
@@ -502,7 +638,9 @@ async function lookupCustomerByPhone(req, res) {
 
     // Customers remain shared across all business locations (lookup by phone + business_id)
     const [rows] = await db.execute(
-      `SELECT c.id, c.business_id, c.name, c.phone, c.credits, c.points, c.status
+      `SELECT c.id, c.business_id, c.name, c.phone,
+              DATE_FORMAT(c.dob, '%Y-%m-%d') AS dob, c.email, c.address,
+              c.credits, c.points, c.status
          FROM customers c
         WHERE c.phone = ? AND c.business_id = ?
         LIMIT 1`,
@@ -513,11 +651,7 @@ async function lookupCustomerByPhone(req, res) {
       return res.status(200).json({
         success: true,
         found: true,
-        customer: {
-          ...rows[0],
-          credits: parseFloat(rows[0].credits || 0),
-          points: parseInt(rows[0].points || 0, 10),
-        },
+        customer: formatCustomerProfile(rows[0]),
       });
     }
 
@@ -554,9 +688,18 @@ async function addCustomer(req, res) {
     }
 
     const statusVal = body.status === 'Inactive' ? 'Inactive' : 'Active';
+    const dobNorm = normalizeOptionalDob(body.dob);
+    if (dobNorm.error) {
+      return res.status(400).json({ success: false, message: dobNorm.error });
+    }
+    const emailNorm = normalizeOptionalEmail(body.email);
+    if (emailNorm.error) {
+      return res.status(400).json({ success: false, message: emailNorm.error });
+    }
+    const addrNorm = normalizeOptionalAddress(body.address);
 
     const [existing] = await db.execute(
-      'SELECT id, business_id, name, phone, credits, points, status FROM customers WHERE phone = ? AND business_id = ? LIMIT 1',
+      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status FROM customers WHERE phone = ? AND business_id = ? LIMIT 1",
       [cleanPhone, reqBiz]
     );
     if (existing.length > 0) {
@@ -567,17 +710,13 @@ async function addCustomer(req, res) {
       return res.status(200).json({
         success: true,
         message: 'Customer found.',
-        customer: {
-          ...existing[0],
-          credits: parseFloat(existing[0].credits || 0),
-          points: parseInt(existing[0].points || 0, 10),
-        },
+        customer: formatCustomerProfile(existing[0]),
       });
     }
 
     const [result] = await db.execute(
-      'INSERT INTO customers (name, phone, credits, points, status, business_id) VALUES (?, ?, 0.00, 0, ?, ?)',
-      [cleanName, cleanPhone, statusVal, reqBiz]
+      'INSERT INTO customers (name, phone, dob, email, address, credits, points, status, business_id) VALUES (?, ?, ?, ?, ?, 0.00, 0, ?, ?)',
+      [cleanName, cleanPhone, dobNorm.value ?? null, emailNorm.value ?? null, addrNorm.value ?? null, statusVal, reqBiz]
     );
 
     return res.status(201).json({
@@ -588,6 +727,9 @@ async function addCustomer(req, res) {
         business_id: reqBiz,
         name: cleanName,
         phone: cleanPhone,
+        dob: dobNorm.value ?? null,
+        email: emailNorm.value ?? null,
+        address: addrNorm.value ?? null,
         credits: 0.0,
         points: 0,
         status: statusVal,
@@ -886,9 +1028,10 @@ module.exports = {
 async function updateCustomerProfile(req, res) {
   try {
     let customerId = null;
+    const isStaffUser = Boolean(req.user && req.user.id && req.user.role);
 
     // If an Admin/Staff user is acting via portal/POS, resolve the target customer ID from params/body first
-    if (req.user) {
+    if (isStaffUser) {
       if (req.params.id) {
         customerId = req.params.id;
       } else if (req.body && req.body.customer_id) {
@@ -896,7 +1039,7 @@ async function updateCustomerProfile(req, res) {
       }
     }
 
-    // Otherwise check Customer Bearer Token / params fallback
+    // Otherwise check Customer Bearer Token
     if (!customerId) {
       const authHeader = req.headers.authorization || '';
       const [scheme, token] = authHeader.split(' ');
@@ -912,13 +1055,6 @@ async function updateCustomerProfile(req, res) {
       }
     }
 
-    if (!customerId && req.params.id) {
-      customerId = req.params.id;
-    }
-    if (!customerId && req.body && req.body.customer_id) {
-      customerId = req.body.customer_id;
-    }
-
     if (!customerId) {
       return res.status(401).json({
         success: false,
@@ -926,21 +1062,7 @@ async function updateCustomerProfile(req, res) {
       });
     }
 
-    const { name, phone, status } = req.body;
-
-    if (!name || !name.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Name is required.',
-      });
-    }
-
-    if (!phone || !phone.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Phone number is required.',
-      });
-    }
+    const { name, phone, status, dob, email, address } = req.body || {};
 
     const rawBiz = (req.businessId || resolveBusinessIdFromReq(req));
     let businessId = null;
@@ -955,8 +1077,47 @@ async function updateCustomerProfile(req, res) {
       businessId = String(bizValidation.businessId).trim();
     }
 
-    const trimmedName = name.trim();
-    const trimmedPhone = phone.trim();
+    let currentSql = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address FROM customers WHERE id = ?";
+    const currentParams = [customerId];
+    if (businessId) {
+      currentSql += ' AND (business_id = ? OR business_id IS NULL)';
+      currentParams.push(businessId);
+    }
+    currentSql += ' LIMIT 1';
+    const [currentRows] = await db.execute(currentSql, currentParams);
+    if (currentRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Customer not found.',
+      });
+    }
+
+    const trimmedName = name === undefined ? currentRows[0].name : String(name || '').trim();
+    const trimmedPhone = phone === undefined ? currentRows[0].phone : String(phone || '').trim();
+
+    if (!trimmedName) {
+      return res.status(400).json({
+        success: false,
+        message: 'Name is required.',
+      });
+    }
+
+    if (!trimmedPhone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Phone number is required.',
+      });
+    }
+
+    const dobNorm = normalizeOptionalDob(dob);
+    if (dobNorm.error) {
+      return res.status(400).json({ success: false, message: dobNorm.error });
+    }
+    const emailNorm = normalizeOptionalEmail(email);
+    if (emailNorm.error) {
+      return res.status(400).json({ success: false, message: emailNorm.error });
+    }
+    const addrNorm = normalizeOptionalAddress(address);
 
     // Check if phone number is already registered to another customer within this business
     let dupQuery = 'SELECT id FROM customers WHERE phone = ? AND id != ?';
@@ -979,7 +1140,19 @@ async function updateCustomerProfile(req, res) {
     // Update customer in database
     const setClauses = ['name = ?', 'phone = ?', 'updated_at = NOW()'];
     const updateParams = [trimmedName, trimmedPhone];
-    if (req.user && status !== undefined && (status === 'Active' || status === 'Inactive')) {
+    if (dobNorm.provided) {
+      setClauses.push('dob = ?');
+      updateParams.push(dobNorm.value);
+    }
+    if (emailNorm.provided) {
+      setClauses.push('email = ?');
+      updateParams.push(emailNorm.value);
+    }
+    if (addrNorm.provided) {
+      setClauses.push('address = ?');
+      updateParams.push(addrNorm.value);
+    }
+    if (isStaffUser && status !== undefined && (status === 'Active' || status === 'Inactive')) {
       setClauses.push('status = ?');
       updateParams.push(status);
     }
@@ -993,7 +1166,7 @@ async function updateCustomerProfile(req, res) {
     await db.execute(updateQuery, updateParams);
 
     // Fetch updated record
-    let fetchQuery = 'SELECT id, name, phone, credits, points, status, business_id, created_at, updated_at FROM customers WHERE id = ?';
+    let fetchQuery = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, business_id, created_at, updated_at FROM customers WHERE id = ?";
     const fetchParams = [customerId];
     if (businessId) {
       fetchQuery += ' AND (business_id = ? OR business_id IS NULL)';
@@ -1010,12 +1183,7 @@ async function updateCustomerProfile(req, res) {
       });
     }
 
-    const updatedCustomer = {
-      ...rows[0],
-      credits: parseFloat(rows[0].credits || 0),
-      points: parseInt(rows[0].points || 0, 10),
-      business_id: rows[0].business_id || businessId || null,
-    };
+    const updatedCustomer = formatCustomerProfile(rows[0], businessId);
 
     return res.status(200).json({
       success: true,

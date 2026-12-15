@@ -42,6 +42,7 @@ async function testHelper() {
   assert.strictEqual(helper.formatBooleanSetting(0), 'false');
   assert.strictEqual(helper.isCustomerBooleanSettingKey('customer_credits_enabled'), true);
   assert.strictEqual(helper.isCustomerBooleanSettingKey('customer_points_enabled'), true);
+  assert.strictEqual(helper.isCustomerBooleanSettingKey('smart_order_guest_login_enabled'), true);
   assert.strictEqual(helper.isCustomerBooleanSettingKey('tax_percentage'), false);
 
   const defaults = helper.normalizeCustomerSettings({});
@@ -51,7 +52,8 @@ async function testHelper() {
     enable_delivery_module: false,
     customer_credits_enabled: true,
     customer_points_enabled: true,
-    smart_ordering_base_url: 'http://localhost:5173',
+    guest_login_enabled: true,
+    smart_ordering_base_url: 'https://iq-smart-ordering.vercel.app',
   });
 
   const withPassword = helper.normalizeCustomerSettings({
@@ -65,6 +67,7 @@ async function testHelper() {
     customer_credits_enabled: 'false',
     customer_points_enabled: '0',
     enable_delivery_module: '1',
+    smart_order_guest_login_enabled: 'false',
   });
   assert.deepStrictEqual(phoneOnlyOff, {
     phone_only: false,
@@ -72,7 +75,8 @@ async function testHelper() {
     enable_delivery_module: true,
     customer_credits_enabled: false,
     customer_points_enabled: false,
-    smart_ordering_base_url: 'http://localhost:5173',
+    guest_login_enabled: false,
+    smart_ordering_base_url: 'https://iq-smart-ordering.vercel.app',
   });
 
   const rawForDefaults = { tax_percentage: '5' };
@@ -83,8 +87,10 @@ async function testHelper() {
   assert.strictEqual(rawForDefaults.enable_delivery_module, 'false');
   assert.strictEqual(rawForDefaults.customer_credits_enabled, 'true');
   assert.strictEqual(rawForDefaults.customer_points_enabled, 'true');
+  assert.strictEqual(rawForDefaults.smart_order_guest_login_enabled, 'true');
   assert.strictEqual(normalizedDefaults.customer_credits_enabled, true);
   assert.strictEqual(normalizedDefaults.customer_points_enabled, true);
+  assert.strictEqual(normalizedDefaults.guest_login_enabled, true);
   console.log('✓ customerSettingsHelper unit checks passed');
 }
 
@@ -253,6 +259,7 @@ async function testControllersWithMockDb() {
     assert.strictEqual(custRes.body.enable_delivery_module, false);
     assert.strictEqual(custRes.body.customer_credits_enabled, false);
     assert.strictEqual(custRes.body.customer_points_enabled, false);
+    assert.strictEqual(custRes.body.guest_login_enabled, true);
     assert.strictEqual(custRes.body.smart_ordering_base_url, 'https://order.example.com');
 
     console.log('✓ settingsController & customerController mock-DB tests passed');

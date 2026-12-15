@@ -62,6 +62,12 @@
     { value: 'true', label: 'Enabled (1)' },
   ];
 
+  var PRODUCT_TAX_TYPES = [
+    { value: 'custom', label: 'Custom Tax Percentage' },
+    { value: 'tax', label: 'Existing Tax Rate' },
+    { value: 'tax_group', label: 'Existing Tax Group' },
+  ];
+
   var WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   var WEEKDAY_ALIASES = {
@@ -151,6 +157,15 @@
       serving_end_time: '',
       serving_days: '',
       serving_sequence: '',
+      product_tax_enabled: 'false',
+      product_tax_type: 'custom',
+      product_tax_id: '',
+      product_tax_group_id: '',
+      product_tax_name: '',
+      product_tax_percentage: '',
+      _variationState: global.Portal.VariationBuilder
+        ? global.Portal.VariationBuilder.stateFromApi(null)
+        : { has_variations: false, selected_attr_ids: [], selected_options_by_attr: {}, variations: [] },
       // Tracks how many image uploads are currently in flight for this draft.
       // The submit handler blocks until this reaches 0, preventing a race where
       // the user clicks Save before the upload XHR has come back.
@@ -171,7 +186,7 @@
   }
 
   /** Reads an API product row back into the shape the form edits. */
-  function fromApi(row) {
+  function fromApi(row, locationId) {
     var normalizedType = row.product_type === 'combo' ? 'combo' : 'normal';
     var draft = emptyProduct(normalizedType);
     draft.name = row.name || '';
@@ -204,6 +219,27 @@
     draft.serving_end_time = toTimeInputValue(row.serving_end_time);
     draft.serving_days = normalizeDaysList(row.serving_days).join(',');
     draft.serving_sequence = row.serving_sequence === null || row.serving_sequence === undefined ? '' : String(row.serving_sequence);
+    var isProdTaxEnabled =
+      row.product_tax_enabled === true ||
+      row.product_tax_enabled === 1 ||
+      row.product_tax_enabled === '1' ||
+      row.product_tax_enabled === 'true';
+    draft.product_tax_enabled = isProdTaxEnabled ? 'true' : 'false';
+    draft.product_tax_type = row.product_tax_type ||
+      (row.product_tax_group_id ? 'tax_group' : (row.product_tax_id ? 'tax' : 'custom'));
+    draft.product_tax_id = row.product_tax_id !== null && row.product_tax_id !== undefined && Number(row.product_tax_id) > 0
+      ? String(row.product_tax_id)
+      : '';
+    draft.product_tax_group_id = row.product_tax_group_id !== null && row.product_tax_group_id !== undefined && Number(row.product_tax_group_id) > 0
+      ? String(row.product_tax_group_id)
+      : '';
+    draft.product_tax_name = row.product_tax_name || '';
+    draft.product_tax_percentage = row.product_tax_percentage !== null && row.product_tax_percentage !== undefined
+      ? String(row.product_tax_percentage)
+      : '';
+    draft._variationState = global.Portal.VariationBuilder
+      ? global.Portal.VariationBuilder.stateFromApi(row, locationId)
+      : { has_variations: Boolean(row.has_variations), selected_attr_ids: [], selected_options_by_attr: {}, variations: row.variations || [] };
     return draft;
   }
 
@@ -284,7 +320,7 @@
    * at a time and a person fixing 500 rows should not have to resubmit to
    * discover the second problem with the same one.
    */
-  function validate(draft) {
+  function validate(draft, opts) {
     var errors = [];
 
     if (!String(draft.name || '').trim()) {
@@ -327,6 +363,38 @@
       errors.push('Serving sequence must be a whole number of zero or more.');
     }
 
+    var allowProdTax = !opts || opts.productBasedTaxAllowed !== false;
+    var prodTaxEnabled =
+      draft.product_tax_enabled === true ||
+      draft.product_tax_enabled === 'true' ||
+      draft.product_tax_enabled === 1 ||
+      draft.product_tax_enabled === '1';
+    if (allowProdTax && prodTaxEnabled) {
+      var taxType = String(draft.product_tax_type || 'custom').trim();
+      if (taxType === 'tax') {
+        if (!draft.product_tax_id || !(parseInt(draft.product_tax_id, 10) > 0)) {
+          errors.push('Select an existing tax rate for Product-Based Tax.');
+        }
+      } else if (taxType === 'tax_group') {
+        if (!draft.product_tax_group_id || !(parseInt(draft.product_tax_group_id, 10) > 0)) {
+          errors.push('Select a tax group for Product-Based Tax.');
+        }
+      } else {
+        var pctText = String(draft.product_tax_percentage === null || draft.product_tax_percentage === undefined ? '' : draft.product_tax_percentage).trim();
+        var pctNum = pctText === '' ? NaN : Number(pctText);
+        if (pctText === '' || !isFinite(pctNum) || pctNum < 0 || pctNum > 100) {
+          errors.push('Product-Based Tax percentage must be a number between 0 and 100.');
+        }
+      }
+    }
+
+    if (draft.product_type !== 'combo' && draft._variationState && global.Portal.VariationBuilder) {
+      var varErrors = global.Portal.VariationBuilder.validate(draft._variationState);
+      if (varErrors.length > 0) {
+        errors = errors.concat(varErrors);
+      }
+    }
+
     return errors;
   }
 
@@ -337,7 +405,7 @@
    * API ignores the other, and sending both would make a draft that was
    * switched between types carry the leftovers of the one before it.
    */
-  function toPayload(draft) {
+  function toPayload(draft, opts) {
     var isTracked = draft.track_stock === true || draft.track_stock === 'true' || draft.track_stock === 1 || draft.track_stock === '1';
     var isLabelEnabled =
       draft.label_printer_enabled === true ||
@@ -376,6 +444,41 @@
       }).filter(function (id) {
         return !isNaN(id);
       });
+      body.has_variations = false;
+    } else if (draft._variationState && global.Portal.VariationBuilder) {
+      var varPayload = global.Portal.VariationBuilder.toPayload(draft._variationState);
+      body.has_variations = Boolean(varPayload.has_variations);
+      if (varPayload.has_variations) {
+        body.variation_attributes = varPayload.variation_attributes;
+        body.variations = varPayload.variations;
+      }
+    }
+
+    if (opts && opts.includeProductTax) {
+      var prodTaxEnabled =
+        draft.product_tax_enabled === true ||
+        draft.product_tax_enabled === 'true' ||
+        draft.product_tax_enabled === 1 ||
+        draft.product_tax_enabled === '1';
+      if (prodTaxEnabled) {
+        var taxType = String(draft.product_tax_type || 'custom').trim();
+        body.product_tax_enabled = true;
+        body.product_tax_type = taxType === 'tax_group' ? 'tax_group' : (taxType === 'tax' ? 'tax' : 'custom');
+        body.product_tax_id = body.product_tax_type === 'tax' && draft.product_tax_id ? parseInt(draft.product_tax_id, 10) : null;
+        body.product_tax_group_id = body.product_tax_type === 'tax_group' && draft.product_tax_group_id ? parseInt(draft.product_tax_group_id, 10) : null;
+        body.product_tax_name = String(draft.product_tax_name || '').trim() || null;
+        var pctVal = draft.product_tax_percentage !== null && draft.product_tax_percentage !== undefined && String(draft.product_tax_percentage).trim() !== ''
+          ? Number(draft.product_tax_percentage)
+          : 0;
+        body.product_tax_percentage = isFinite(pctVal) ? pctVal : 0;
+      } else {
+        body.product_tax_enabled = false;
+        body.product_tax_type = null;
+        body.product_tax_id = null;
+        body.product_tax_group_id = null;
+        body.product_tax_name = null;
+        body.product_tax_percentage = null;
+      }
     }
 
     return body;
@@ -424,6 +527,7 @@
 
   global.Portal.ProductForm = {
     PRODUCT_TYPES: PRODUCT_TYPES,
+    PRODUCT_TAX_TYPES: PRODUCT_TAX_TYPES,
     STATUSES: STATUSES,
     STOCK_STATUSES: STOCK_STATUSES,
     TRACK_STOCK_OPTIONS: TRACK_STOCK_OPTIONS,

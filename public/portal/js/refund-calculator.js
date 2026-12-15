@@ -418,11 +418,12 @@
   }
 
   function taxKey(entry) {
+    var prefix = entry && entry.tax_source === 'product_wise' ? 'pw:' : '';
     var tid = entry && entry.tax_id != null && Number(entry.tax_id) > 0 ? parseInt(entry.tax_id, 10) : null;
-    if (tid !== null) return 'id:' + tid;
+    if (tid !== null) return prefix + 'id:' + tid;
     var name = String((entry && entry.name) || 'Tax').trim().toLowerCase() || 'tax';
     var pct = Math.round(((Number(entry && entry.percentage) || 0) + 1e-12) * 10000) / 10000;
-    return 'name:' + name + ':' + pct;
+    return prefix + 'name:' + name + ':' + pct;
   }
 
   function normalizeTaxBreakdown(raw) {
@@ -443,6 +444,7 @@
           taxable_amount: round2(Number(e.taxable_amount) || 0),
           tax_amount: round2(Number(e.tax_amount != null ? e.tax_amount : (e.refunded_tax_amount || 0))),
           is_default: !!e.is_default,
+          tax_source: e.tax_source || null,
         };
       } else {
         mergedMap[k].taxable_amount = round2(mergedMap[k].taxable_amount + (Number(e.taxable_amount) || 0));
@@ -522,8 +524,17 @@
     var prevRemTaxSum = round2(prevRemBk.reduce(function (s, c) { return s + c.tax_amount; }, 0));
     var reqItems = Array.isArray(refundItems) ? refundItems : [];
     var orderItems = Array.isArray(order.items) ? order.items : [];
+    var hasProductWiseSnapshot =
+      origBk.some(function (x) { return x && x.tax_source === 'product_wise'; }) ||
+      orderItems.some(function (oi) {
+        var snap = parseJsonSafe(oi && oi.tax_breakdown, null);
+        if (!snap) return false;
+        if (snap.source === 'product_wise' || snap.product_tax_enabled) return true;
+        var arr = Array.isArray(snap.taxes) ? snap.taxes : (Array.isArray(snap) ? snap : []);
+        return arr.some(function (t) { return t && t.tax_source === 'product_wise'; });
+      });
 
-    if (!nowAllRefunded && reqItems.length > 0 && orderItems.length > 0) {
+    if ((hasProductWiseSnapshot || !nowAllRefunded) && reqItems.length > 0 && orderItems.length > 0) {
       var oiMap = {};
       orderItems.forEach(function (oi) { if (oi && oi.id != null) oiMap[Number(oi.id)] = oi; });
       var accumByKey = {};

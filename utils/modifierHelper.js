@@ -22,6 +22,11 @@ function normalizeStatus(status) {
   return 'Active';
 }
 
+function parsePositiveInt(raw) {
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 function parsePositiveIntArray(input) {
   if (!Array.isArray(input)) return [];
   const seen = new Set();
@@ -1078,7 +1083,7 @@ async function resolveOrderItemsWithModifiers(
           params: [locIdNum],
         }
       : buildDefaultOverrideJoinSql('product_locations', 'product_id', 'p', 'pl_ov', {});
-    const prodSql = `SELECT p.id, p.business_id, p.name, COALESCE(pl_ov.price, 0.00) AS price, p.product_type, p.category_id
+    const prodSql = `SELECT p.id, p.business_id, p.name, COALESCE(pl_ov.price, 0.00) AS price, p.product_type, COALESCE(p.has_variations, 0) AS has_variations, p.category_id
          FROM products p
          ${prodOvJoin.joinSql}
         WHERE p.business_id = ? AND p.id IN (${ph})`;
@@ -1128,7 +1133,8 @@ async function resolveOrderItemsWithModifiers(
   const existingSnapshotsBySig = new Map();
   if (existingOrderId) {
     const [oldOrderItems] = await runner.execute(
-      `SELECT id, product_id, product_name, price, product_type, base_price, modifiers_total, combo_items_json
+      `SELECT id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json,
+              product_name, price, product_type, base_price, modifiers_total, combo_items_json
          FROM order_items
         WHERE order_id = ?`,
       [existingOrderId]
@@ -1163,6 +1169,11 @@ async function resolveOrderItemsWithModifiers(
         if (!existingSnapshotsBySig.has(key)) {
           existingSnapshotsBySig.set(key, {
             product_type: oi.product_type || 'normal',
+            variation_id: oi.variation_id != null ? Number(oi.variation_id) : null,
+            variation_sku: oi.variation_sku || null,
+            variation_barcode: oi.variation_barcode || null,
+            variation_label: oi.variation_label || null,
+            variation_options_json: oi.variation_options_json || null,
             base_price: oi.base_price != null ? roundMoney(oi.base_price) : roundMoney(oi.price),
             modifiers_total: roundMoney(oi.modifiers_total || 0),
             combo_items: safeParseJsonArray(oi.combo_items_json),
@@ -1187,6 +1198,11 @@ async function resolveOrderItemsWithModifiers(
       const existingSnap = existingSnapshotsBySig.get(sigKey);
       if (existingSnap && (raw.preserve_snapshot === true || !dbProduct || existingSnap.resolved_modifiers.length > 0)) {
         norm.product_type = existingSnap.product_type;
+        norm.variation_id = existingSnap.variation_id ?? norm.variation_id ?? null;
+        norm.variation_sku = existingSnap.variation_sku ?? norm.variation_sku ?? null;
+        norm.variation_barcode = existingSnap.variation_barcode ?? norm.variation_barcode ?? null;
+        norm.variation_label = existingSnap.variation_label ?? norm.variation_label ?? null;
+        norm.variation_options_json = existingSnap.variation_options_json ?? norm.variation_options_json ?? null;
         norm.base_price = existingSnap.base_price;
         norm.modifiers_total = existingSnap.modifiers_total;
         norm.combo_items = existingSnap.combo_items;
@@ -1278,9 +1294,82 @@ async function resolveOrderItemsWithModifiers(
       continue;
     }
 
-    // Normal / Legacy modifier product
+    // Normal / Variable / Legacy modifier product
     const reqMods = Array.isArray(raw.modifiers) ? raw.modifiers : [];
     if (dbProduct) {
+      // Optional product variation combination resolution
+      const reqVarId = parsePositiveInt(raw.variation_id ?? norm.variation_id);
+      const reqVarCode = raw.variation_sku || raw.variation_barcode || norm.variation_sku || norm.variation_barcode || null;
+      let resolvedVarRow = null;
+      if (reqVarId || (reqVarCode && Number(dbProduct.has_variations || 0) === 1)) {
+        const varOvJoin = locIdNum
+          ? {
+              joinSql: 'LEFT JOIN product_variation_locations pvl_ov ON pvl_ov.variation_id = pv.id AND pvl_ov.location_id = ?',
+              params: [locIdNum],
+            }
+          : buildDefaultOverrideJoinSql('product_variation_locations', 'variation_id', 'pv', 'pvl_ov', {});
+        let varSql = `
+          SELECT pv.id, pv.product_id, pv.combination_label, pv.sku, pv.barcode,
+                 COALESCE(pvl_ov.price, 0.00) AS price
+          FROM product_variations pv
+          ${varOvJoin.joinSql}
+          WHERE pv.product_id = ? AND pv.business_id = ? AND pv.is_deleted = 0
+        `;
+        const varParams = [...varOvJoin.params, Number(dbProduct.id), biz];
+        if (reqVarId) {
+          varSql += ' AND pv.id = ?';
+          varParams.push(reqVarId);
+        } else {
+          varSql += ' AND (LOWER(pv.sku) = LOWER(?) OR LOWER(pv.barcode) = LOWER(?))';
+          varParams.push(String(reqVarCode).trim(), String(reqVarCode).trim());
+        }
+        varSql += ' LIMIT 1';
+        const [vRows] = await runner.execute(varSql, varParams);
+        if (vRows.length === 0) {
+          return {
+            ok: false,
+            message: `Selected variation for "${dbProduct.name}" could not be found.`,
+          };
+        }
+        resolvedVarRow = vRows[0];
+        const [vOptRows] = await runner.execute(
+          `SELECT pvo.attribute_id, pvo.option_id, va.name AS attribute_name, vo.name AS option_name, vo.color_hex
+           FROM product_variation_options pvo
+           JOIN variation_attributes va ON pvo.attribute_id = va.id
+           JOIN variation_options vo ON pvo.option_id = vo.id
+           WHERE pvo.variation_id = ?
+           ORDER BY vo.display_order ASC, pvo.option_id ASC`,
+          [resolvedVarRow.id]
+        );
+        norm.variation_id = Number(resolvedVarRow.id);
+        norm.variation_sku = resolvedVarRow.sku || null;
+        norm.variation_barcode = resolvedVarRow.barcode || null;
+        norm.variation_label = resolvedVarRow.combination_label || null;
+        norm.variation_options_json = JSON.stringify(
+          vOptRows.map((o) => ({
+            attribute_id: Number(o.attribute_id),
+            attribute_name: o.attribute_name,
+            option_id: Number(o.option_id),
+            option_name: o.option_name,
+            color_hex: o.color_hex || null,
+          }))
+        );
+        const comboLbl = String(resolvedVarRow.combination_label || '').trim();
+        if (comboLbl) {
+          const lines = String(norm.product_name || dbProduct.name || '').split('\n');
+          if (!lines[0].toLowerCase().includes(comboLbl.toLowerCase())) {
+            lines[0] = `${dbProduct.name} (${comboLbl})`;
+            norm.product_name = lines.join('\n');
+          }
+        }
+      } else {
+        norm.variation_id = null;
+        norm.variation_sku = null;
+        norm.variation_barcode = null;
+        norm.variation_label = null;
+        norm.variation_options_json = null;
+      }
+
       const modRes = await validateAndResolveProductModifierSelections(
         runner,
         biz,
@@ -1292,13 +1381,19 @@ async function resolveOrderItemsWithModifiers(
         return { ok: false, message: modRes.error };
       }
 
+      const authoritativeBasePrice = resolvedVarRow
+        ? roundMoney(resolvedVarRow.price)
+        : roundMoney(dbProduct.price);
+
       const modifiersTotal = modRes.modifiersTotal;
       const basePrice =
         raw.base_price !== undefined && raw.base_price !== null && Number.isFinite(Number(raw.base_price))
           ? roundMoney(raw.base_price)
-          : modifiersTotal > 0 || reqMods.length > 0
-            ? roundMoney(dbProduct.price)
-            : roundMoney(norm.price);
+          : resolvedVarRow
+            ? authoritativeBasePrice
+            : modifiersTotal > 0 || reqMods.length > 0
+              ? authoritativeBasePrice
+              : roundMoney(norm.price);
 
       norm.base_price = basePrice;
       norm.modifiers_total = modifiersTotal;
@@ -1306,7 +1401,7 @@ async function resolveOrderItemsWithModifiers(
       norm.combo_items_json = null;
       norm.resolved_modifiers = modRes.resolved;
 
-      if (modifiersTotal > 0 || reqMods.length > 0 || raw.base_price !== undefined) {
+      if (resolvedVarRow || modifiersTotal > 0 || reqMods.length > 0 || raw.base_price !== undefined) {
         norm.price = roundMoney(basePrice + modifiersTotal);
         norm.total = roundMoney(norm.price * norm.quantity);
       }

@@ -116,7 +116,6 @@ async function cleanupTenants() {
     'taxes',
     'payment_method_locations',
     'payment_methods',
-    'customer_locations',
     'customers',
     'smart_order_image_locations',
     'smart_order_images',

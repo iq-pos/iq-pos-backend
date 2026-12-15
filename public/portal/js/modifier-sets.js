@@ -332,6 +332,7 @@
         cacheItems(results);
         addUniqueIds(results.map(function (item) { return item.id; }));
         render();
+        if (typeof cfg.onChange === 'function') cfg.onChange();
       });
     }
 
@@ -339,6 +340,7 @@
       clearAllEl.addEventListener('click', function () {
         selectedIds = [];
         render();
+        if (typeof cfg.onChange === 'function') cfg.onChange();
       });
     }
 
@@ -348,6 +350,7 @@
       var id = Number(chip.getAttribute(cfg.removeAttr));
       selectedIds = selectedIds.filter(function (x) { return x !== id; });
       render();
+      if (typeof cfg.onChange === 'function') cfg.onChange();
     });
 
     listEl.addEventListener('change', function (e) {
@@ -360,6 +363,7 @@
         selectedIds = selectedIds.filter(function (x) { return x !== id; });
       }
       render();
+      if (typeof cfg.onChange === 'function') cfg.onChange();
     });
 
     return {
@@ -415,6 +419,7 @@
         });
       });
     },
+    onChange: function () { syncSetMasterAutoCheck(); },
   });
 
   var modifierPicker = createPickerSearch({
@@ -459,6 +464,7 @@
         return res.modifiers || [];
       });
     },
+    onChange: function () { syncSetMasterAutoCheck(); },
   });
 
   function showAlert(msg) {
@@ -473,18 +479,29 @@
   var setLocPicker = null;
 
   var editingLoc = null;
+  var initialSetMasterJson = '';
   var setMasterToggle = document.getElementById('set_update_master');
+  function setMasterSnapshot() {
+    var prodIds = productPicker.getSelectedIds().slice().sort(function (a, b) { return a - b; });
+    var modIds = modifierPicker.getSelectedIds().slice().sort(function (a, b) { return a - b; });
+    return JSON.stringify({
+      name: String(document.getElementById('set_name').value || '').trim(),
+      product_ids: prodIds,
+      modifier_ids: modIds,
+    });
+  }
+  function syncSetMasterAutoCheck() {
+    if (!editingLoc || !setMasterToggle) return;
+    setMasterToggle.checked = setMasterSnapshot() !== initialSetMasterJson;
+  }
   function syncSetMasterLockState() {
-    var locked = Boolean(editingLoc && !(setMasterToggle && setMasterToggle.checked));
-    document.getElementById('set_name').disabled = locked;
+    document.getElementById('set_name').disabled = false;
     var pSearch = document.getElementById('product-picker-search');
     var mSearch = document.getElementById('modifier-picker-search');
-    if (pSearch) pSearch.disabled = locked;
-    if (mSearch) mSearch.disabled = locked;
+    if (pSearch) pSearch.disabled = false;
+    if (mSearch) mSearch.disabled = false;
   }
-  if (setMasterToggle) {
-    setMasterToggle.addEventListener('change', syncSetMasterLockState);
-  }
+  document.getElementById('set_name').addEventListener('input', syncSetMasterAutoCheck);
 
   function applyModalData(source, locationObj) {
     editingId = source ? source.id : null;
@@ -514,18 +531,19 @@
 
     var masterWrap = document.getElementById('set-update-master-wrap');
     var locPickerEl = document.getElementById('modifier-set-location-picker');
+    syncSetMasterLockState();
     if (editingLoc) {
+      initialSetMasterJson = setMasterSnapshot();
       if (masterWrap) masterWrap.style.display = '';
       if (setMasterToggle) setMasterToggle.checked = false;
-      syncSetMasterLockState();
       setLocPicker = null;
       if (locPickerEl) {
         locPickerEl.innerHTML = '';
         locPickerEl.style.display = 'none';
       }
     } else {
+      initialSetMasterJson = '';
       if (masterWrap) masterWrap.style.display = 'none';
-      syncSetMasterLockState();
       if (locPickerEl) locPickerEl.style.display = '';
       setLocPicker = Portal.LocationPicker.mount('modifier-set-location-picker', {
         mode: 'multi',
@@ -535,8 +553,7 @@
       });
     }
     Portal.openModal('modifier-set-modal');
-    if (!editingLoc) document.getElementById('set_name').focus();
-    else document.getElementById('set_min').focus();
+    document.getElementById('set_name').focus();
   }
 
   function openModalForLocation(ms, loc) {
@@ -625,7 +642,8 @@
     var maxVal = Number(maxRaw);
     var selectedProductIds = productPicker.getSelectedIds();
     var selectedModifierIds = modifierPicker.getSelectedIds();
-    var isMasterAllowed = !editingLoc || (setMasterToggle && setMasterToggle.checked);
+    var masterChanged = Boolean(editingLoc && (setMasterSnapshot() !== initialSetMasterJson));
+    var isMasterAllowed = !editingLoc || masterChanged || Boolean(setMasterToggle && setMasterToggle.checked);
 
     if (isMasterAllowed && !cleanName) {
       showAlert('Modifier Set Name is required.');

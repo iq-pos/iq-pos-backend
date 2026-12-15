@@ -40,6 +40,18 @@ const {
   getDefaultLocationForBusiness,
 } = require('../utils/locationValidator');
 const {
+  formatProductTaxFields,
+  parseAndValidateProductTaxInput,
+} = require('../utils/taxHelper');
+const {
+  assertUniqueProductAndVariationCodes,
+  saveProductVariationsTransactional,
+  attachVariationsToProducts,
+  findVariationByScanCode,
+  normalizeStockStatus: normalizeVarStockStatus,
+  parseBoolFlag: parseVarBoolFlag,
+} = require('../utils/variationHelper');
+const {
   generateTemplateWorkbookBuffer,
   generateFailedRowsWorkbookBuffer,
   parseExcelBufferToRawRows,
@@ -305,8 +317,161 @@ async function skuConflict(sku, excludeId = null, businessId = null) {
   sql += ' LIMIT 1';
   const [clash] = await db.execute(sql, params);
 
-  if (clash.length === 0) return null;
-  return `SKU "${sku}" is already used by "${clash[0].name}". Each product needs its own SKU — it is the value the barcode carries.`;
+  if (clash.length > 0) {
+    return `SKU "${sku}" is already used by "${clash[0].name}". Each product needs its own SKU — it is the value the barcode carries.`;
+  }
+
+  if (businessId) {
+    const varCheck = await assertUniqueProductAndVariationCodes(db, businessId, {
+      sku,
+      excludeProductId: excludeId,
+    });
+    if (!varCheck.ok) return varCheck.message;
+  }
+
+  return null;
+}
+
+async function seedVariationLocationsForNewBranches(
+  businessId,
+  productId,
+  newLocationIds = [],
+  sourceLocationId = null,
+  customMapByLoc = new Map(),
+  actorUserId = null
+) {
+  const cleanLocIds = Array.from(new Set((newLocationIds || []).map(Number).filter((n) => n > 0)));
+  if (cleanLocIds.length === 0) return;
+
+  const [varRows] = await db.execute(
+    'SELECT id, combination_label FROM product_variations WHERE product_id = ? AND business_id = ? AND is_deleted = 0',
+    [productId, businessId]
+  );
+  if (varRows.length === 0) return;
+
+  const srcMap = new Map();
+  let refLocId = sourceLocationId ? Number(sourceLocationId) : null;
+  if (!refLocId) {
+    const [anyLoc] = await db.execute(
+      'SELECT location_id FROM product_variation_locations WHERE product_id = ? AND business_id = ? ORDER BY location_id ASC LIMIT 1',
+      [productId, businessId]
+    );
+    if (anyLoc.length > 0) refLocId = Number(anyLoc[0].location_id);
+  }
+  if (refLocId) {
+    const [srcRows] = await db.execute(
+      'SELECT variation_id, price, stock, track_stock, stock_status, status FROM product_variation_locations WHERE product_id = ? AND location_id = ?',
+      [productId, refLocId]
+    );
+    for (const r of srcRows) srcMap.set(Number(r.variation_id), r);
+  }
+
+  for (const locId of cleanLocIds) {
+    const ovMap = customMapByLoc.get(locId) || new Map();
+    for (const v of varRows) {
+      const vId = Number(v.id);
+      const src = srcMap.get(vId) || {};
+      const custom = ovMap.get(vId) || null;
+      const track = custom && custom.track_stock !== undefined
+        ? parseVarBoolFlag(custom.track_stock, false)
+        : Boolean(src.track_stock);
+      const stock = track
+        ? Math.max(0, parseInt(custom && custom.stock !== undefined ? custom.stock : (src.stock ?? 0), 10) || 0)
+        : 0;
+      const price = Math.max(0, parseFloat(custom && custom.price !== undefined ? custom.price : (src.price ?? 0)) || 0);
+      const stockStatus = normalizeVarStockStatus(
+        custom && custom.stock_status !== undefined ? custom.stock_status : src.stock_status,
+        track,
+        stock
+      );
+      const status =
+        String((custom && custom.status !== undefined ? custom.status : src.status) || 'Active').trim() === 'Inactive'
+          ? 'Inactive'
+          : 'Active';
+
+      await db.execute(
+        `INSERT INTO product_variation_locations
+           (business_id, product_id, variation_id, location_id, price, stock, track_stock, stock_status, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           price = VALUES(price), stock = VALUES(stock), track_stock = VALUES(track_stock),
+           stock_status = VALUES(stock_status), status = VALUES(status), updated_at = NOW()`,
+        [businessId, productId, vId, locId, price, stock, track ? 1 : 0, stockStatus, status]
+      );
+
+      if (track && stock > 0) {
+        try {
+          await db.execute(
+            `INSERT INTO stock_movements
+               (business_id, location_id, product_id, variation_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
+             VALUES (?, ?, ?, ?, ?, 'Initial', ?, 0, ?, ?)`,
+            [businessId, locId, productId, vId, actorUserId || null, stock, stock, `Initial variation stock on branch assign (${v.combination_label})`]
+          );
+        } catch (_) {}
+      }
+    }
+  }
+}
+
+async function applyVariationLocationOverridesForBranch(
+  businessId,
+  productId,
+  locationId,
+  variationLocations = [],
+  { actorUserId = null, terminalId = null } = {}
+) {
+  if (!locationId || !Array.isArray(variationLocations) || variationLocations.length === 0) return;
+  for (const row of variationLocations) {
+    const varId = parseInt(row?.variation_id ?? row?.id, 10);
+    if (!Number.isFinite(varId) || varId <= 0) continue;
+
+    const [pvCheck] = await db.execute(
+      'SELECT id, combination_label FROM product_variations WHERE id = ? AND product_id = ? AND business_id = ? AND is_deleted = 0 LIMIT 1',
+      [varId, productId, businessId]
+    );
+    if (pvCheck.length === 0) continue;
+    const comboLabel = pvCheck[0].combination_label;
+
+    const [curRows] = await db.execute(
+      'SELECT id, price, stock, track_stock, stock_status, status FROM product_variation_locations WHERE variation_id = ? AND location_id = ? LIMIT 1',
+      [varId, locationId]
+    );
+    const cur = curRows[0] || {};
+    const price = row.price !== undefined ? Math.max(0, parseFloat(row.price) || 0) : (parseFloat(cur.price) || 0);
+    const track = row.track_stock !== undefined ? parseVarBoolFlag(row.track_stock, false) : Boolean(cur.track_stock);
+    const stock = track
+      ? Math.max(0, parseInt(row.stock !== undefined ? row.stock : (cur.stock ?? 0), 10) || 0)
+      : 0;
+    const stockStatus = normalizeVarStockStatus(row.stock_status ?? cur.stock_status, track, stock);
+    const status = String(row.status ?? cur.status ?? 'Active').trim() === 'Inactive' ? 'Inactive' : 'Active';
+    const prevStock = parseInt(cur.stock, 10) || 0;
+
+    if (cur.id) {
+      await db.execute(
+        `UPDATE product_variation_locations
+         SET price = ?, stock = ?, track_stock = ?, stock_status = ?, status = ?, updated_at = NOW()
+         WHERE id = ?`,
+        [price, stock, track ? 1 : 0, stockStatus, status, cur.id]
+      );
+      if (track && stock !== prevStock) {
+        try {
+          await db.execute(
+            `INSERT INTO stock_movements
+               (business_id, location_id, product_id, variation_id, terminal_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
+             VALUES (?, ?, ?, ?, ?, ?, 'Adjustment', ?, ?, ?, ?)`,
+            [businessId, locationId, productId, varId, terminalId || null, actorUserId || null, stock - prevStock, prevStock, stock, `Variation stock edit (${comboLabel})`]
+          );
+        } catch (_) {}
+      }
+    } else {
+      await db.execute(
+        `INSERT INTO product_variation_locations
+           (business_id, product_id, variation_id, location_id, price, stock, track_stock, stock_status, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [businessId, productId, varId, locationId, price, stock, track ? 1 : 0, stockStatus, status]
+      );
+    }
+  }
 }
 
 /**
@@ -343,6 +508,7 @@ async function formatProduct(p, options = {}) {
   product.product_type = product.product_type || 'normal';
   product.track_stock = Boolean(product.track_stock);
   product.label_printer_enabled = Boolean(product.label_printer_enabled);
+  Object.assign(product, formatProductTaxFields(product));
   product.stock = product.track_stock ? (parseInt(product.stock, 10) || 0) : null;
   // Rows written before this column existed read as null; the menu treats a
   // product as sellable unless it has been marked otherwise.
@@ -390,6 +556,16 @@ async function formatProduct(p, options = {}) {
   if (!options.skipModifierSets) {
     await attachModifierSetsToFormattedProducts(db, product.business_id, [product], {
       locationId: options.locationId || null,
+    });
+  }
+
+  product.has_variations = Boolean(product.has_variations);
+  product.variations = Array.isArray(product.variations) ? product.variations : [];
+  product.variation_attributes = Array.isArray(product.variation_attributes) ? product.variation_attributes : [];
+  if (!options.skipVariations) {
+    await attachVariationsToProducts(db, product.business_id, [product], {
+      locationId: options.locationId || null,
+      includeLocationOverrides: Boolean(options.includeVariationOverrides),
     });
   }
 
@@ -469,16 +645,32 @@ async function createProductForBusiness({
   }
 
   if (normalizedBarcode !== null) {
-    const [clash] = await db.execute(
-      'SELECT id, name FROM products WHERE barcode = ? AND business_id = ? LIMIT 1',
-      [normalizedBarcode, businessId]
-    );
-    if (clash.length > 0) {
-      return {
-        ok: false,
-        statusCode: 409,
-        message: `Barcode ${normalizedBarcode} is already used by "${clash[0].name}".`,
-      };
+    const bCodeCheck = await assertUniqueProductAndVariationCodes(db, businessId, {
+      barcode: normalizedBarcode,
+    });
+    if (!bCodeCheck.ok) {
+      return { ok: false, statusCode: 409, message: bCodeCheck.message };
+    }
+  }
+
+  const incomingVariations = Array.isArray(payload.variations) && validProductType !== 'combo'
+    ? payload.variations
+    : [];
+  const incomingVarAttributes = Array.isArray(payload.variation_attributes) ? payload.variation_attributes : [];
+  const createWithVariations = incomingVariations.length > 0;
+  if (createWithVariations) {
+    const batchSkus = new Set(trimmedSku ? [trimmedSku.toLowerCase()] : []);
+    const batchBarcodes = new Set(normalizedBarcode ? [normalizedBarcode.toLowerCase()] : []);
+    for (const v of incomingVariations) {
+      const vc = await assertUniqueProductAndVariationCodes(db, businessId, {
+        sku: v?.sku,
+        barcode: v?.barcode,
+        batchSkus,
+        batchBarcodes,
+      });
+      if (!vc.ok) {
+        return { ok: false, statusCode: vc.status || 409, message: vc.message };
+      }
     }
   }
 
@@ -506,10 +698,23 @@ async function createProductForBusiness({
   }
   const assignedLocationIds = locValidation.locationIds;
 
+  const prodTaxRes = await parseAndValidateProductTaxInput(payload || {}, {}, {
+    businessId,
+    locationId: assignedLocationIds[0] || null,
+    enforceModuleAllowed: true,
+  });
+  if (!prodTaxRes.ok) {
+    return {
+      ok: false,
+      statusCode: prodTaxRes.statusCode || 400,
+      message: prodTaxRes.message,
+    };
+  }
+
   const [result] = await db.execute(
     `INSERT INTO products
-      (business_id, name, subtitle, category_id, sku, barcode, brand, image_url, product_type)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (business_id, name, subtitle, category_id, sku, barcode, brand, image_url, product_type, has_variations)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       businessId,
       trimmedName,
@@ -520,6 +725,7 @@ async function createProductForBusiness({
       trimmedBrand,
       trimmedImageUrl,
       validProductType,
+      createWithVariations ? 1 : 0,
     ]
   );
 
@@ -538,6 +744,7 @@ async function createProductForBusiness({
     serving_end_time: schedule.serving_end_time,
     serving_days: schedule.serving_days,
     serving_sequence: schedule.serving_sequence,
+    ...prodTaxRes.values,
   };
   await upsertEntityLocationOverrides(
     db,
@@ -581,6 +788,30 @@ async function createProductForBusiness({
     }
   }
 
+  if (createWithVariations) {
+    const vConn = await db.getConnection();
+    try {
+      await vConn.beginTransaction();
+      await saveProductVariationsTransactional(vConn, {
+        businessId: bId,
+        productId,
+        targetLocationIds: assignedLocationIds,
+        attributes: incomingVarAttributes,
+        variations: incomingVariations,
+        replaceAll: true,
+        actorUserId: userId,
+        terminalId: originTerminalId,
+        preserveOtherLocations: false,
+      });
+      await vConn.commit();
+    } catch (vErr) {
+      try { await vConn.rollback(); } catch (_) {}
+      throw vErr;
+    } finally {
+      vConn.release();
+    }
+  }
+
   const [newProd] = await db.execute(
     `SELECT ${buildEffectiveProductSelectSql('p', 'pl_ov')}, c.name AS category_name
        FROM products p
@@ -590,7 +821,7 @@ async function createProductForBusiness({
     [assignedLocationIds[0], productId]
   );
 
-  const formattedProduct = await formatProduct(newProd[0]);
+  const formattedProduct = await formatProduct(newProd[0], { includeVariationOverrides: true });
   const syncTrack = await markProductUpdatedForAllTerminals(
     productId,
     businessId,
@@ -800,6 +1031,12 @@ async function getProducts(req, res) {
       const allSelect = `p.id, p.business_id, p.name, COALESCE(pl_ov.price, 0.00) AS price, p.sku, p.category_id,
            COALESCE(pl_ov.status, 'Active') AS status, p.product_type, p.image_url,
            COALESCE(pl_ov.label_printer_enabled, 0) AS label_printer_enabled,
+           COALESCE(pl_ov.product_tax_enabled, 0) AS product_tax_enabled,
+           pl_ov.product_tax_type AS product_tax_type,
+           pl_ov.product_tax_id AS product_tax_id,
+           pl_ov.product_tax_group_id AS product_tax_group_id,
+           pl_ov.product_tax_name AS product_tax_name,
+           pl_ov.product_tax_percentage AS product_tax_percentage,
            pl_ov.serving_start_date AS serving_start_date,
            pl_ov.serving_end_date AS serving_end_date,
            pl_ov.serving_start_time AS serving_start_time,
@@ -820,23 +1057,30 @@ async function getProducts(req, res) {
         hydrateLocationsMap('product_locations', 'product_id', rowIds),
         hydrateLocationOverridesMap('product_locations', 'product_id', rowIds, PRODUCT_OVERRIDE_COLS),
       ]);
+      const allFormatted = rows.map((r) => {
+        const locs = locMap.get(Number(r.id)) || [];
+        return {
+          ...r,
+          ...formatProductServingSchedule(r),
+          location_id: singleLocId || locs[0]?.id || null,
+          location_ids: locs.map((l) => l.id),
+          locations: locs,
+          location_overrides: ovMap.get(Number(r.id)) || [],
+          price: parseFloat(r.price) || 0.0,
+          label_printer_enabled: Boolean(r.label_printer_enabled),
+          has_variations: Boolean(r.has_variations),
+          ...formatProductTaxFields(r),
+        };
+      });
+      await attachVariationsToProducts(db, businessId, allFormatted, {
+        locationId: singleLocId,
+        allowedLocationIds: req.locationScope === 'all' ? req.locationIds || [] : null,
+      });
       return res.status(200).json({
         success: true,
         business_id: businessId,
         location_id: req.locationId,
-        products: rows.map((r) => {
-          const locs = locMap.get(Number(r.id)) || [];
-          return {
-            ...r,
-            ...formatProductServingSchedule(r),
-            location_id: singleLocId || locs[0]?.id || null,
-            location_ids: locs.map((l) => l.id),
-            locations: locs,
-            location_overrides: ovMap.get(Number(r.id)) || [],
-            price: parseFloat(r.price) || 0.0,
-            label_printer_enabled: Boolean(r.label_printer_enabled),
-          };
-        }),
+        products: allFormatted,
       });
     }
 
@@ -867,9 +1111,14 @@ async function getProducts(req, res) {
     if (hasSearch) {
       const term = `%${String(search).trim()}%`;
       whereClauses.push(
-        '(p.name LIKE ? OR p.sku LIKE ? OR c.name LIKE ? OR p.brand LIKE ? OR p.subtitle LIKE ? OR p.barcode LIKE ?)'
+        `(p.name LIKE ? OR p.sku LIKE ? OR c.name LIKE ? OR p.brand LIKE ? OR p.subtitle LIKE ? OR p.barcode LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM product_variations pv_s
+            WHERE pv_s.product_id = p.id AND pv_s.is_deleted = 0
+              AND (pv_s.sku LIKE ? OR pv_s.barcode LIKE ? OR pv_s.combination_label LIKE ?)
+          ))`
       );
-      queryParams.push(term, term, term, term, term, term);
+      queryParams.push(term, term, term, term, term, term, term, term, term);
     }
 
     if (status && (status === 'Active' || status === 'Inactive')) {
@@ -921,6 +1170,7 @@ async function getProducts(req, res) {
       rows.map((row) =>
         formatProduct(row, {
           skipModifierSets: true,
+          skipVariations: true,
           locationsMap,
           overridesMap,
           locationId: singleLocId,
@@ -929,6 +1179,11 @@ async function getProducts(req, res) {
     );
     await attachModifierSetsToFormattedProducts(db, businessId, formattedProducts, {
       locationId: singleLocId,
+    });
+    await attachVariationsToProducts(db, businessId, formattedProducts, {
+      locationId: singleLocId,
+      allowedLocationIds: req.locationScope === 'all' ? req.locationIds || [] : null,
+      includeLocationOverrides: true,
     });
 
     const totalPages = Math.ceil(total / limitNum) || 1;
@@ -1025,7 +1280,10 @@ async function getProductById(req, res) {
       });
     }
 
-    const formattedProduct = await formatProduct(rows[0], { locationId: singleLocId });
+    const formattedProduct = await formatProduct(rows[0], {
+      locationId: singleLocId,
+      includeVariationOverrides: true,
+    });
 
     return res.status(200).json({
       success: true,
@@ -1080,6 +1338,7 @@ async function getProductByBarcode(req, res) {
 
     const businessId = resolveExplicitBusinessId(req);
     const singleLocId = req.locationScope === 'single' && req.locationId ? Number(req.locationId) : null;
+    const allowedLocIds = req.locationScope === 'all' ? req.locationIds || [] : null;
     const prodLocFilter = buildJunctionLocationFilterSql('product_locations', 'product_id', 'p', req);
     const selectFields = buildEffectiveProductSelectSql('p', 'pl_ov');
     const ovJoin = singleLocId
@@ -1088,6 +1347,39 @@ async function getProductByBarcode(req, res) {
           params: [singleLocId],
         }
       : buildDefaultOverrideJoinSql('product_locations', 'product_id', 'p', 'pl_ov', req);
+
+    // 1. Check variation combinations FIRST so exact variation SKU/barcode immediately resolves parent + variation
+    if (businessId) {
+      const matchedVariation = await findVariationByScanCode(db, businessId, code, {
+        locationId: singleLocId,
+        allowedLocationIds: allowedLocIds,
+      });
+      if (matchedVariation) {
+        const [varProdRows] = await db.execute(
+          `SELECT ${selectFields}, c.name AS category_name
+           FROM products p
+           ${ovJoin.joinSql}
+           LEFT JOIN categories c ON p.category_id = c.id
+           WHERE p.id = ? AND p.business_id = ?${singleLocId ? '' : ` AND ${prodLocFilter.clause}`}
+           LIMIT 1`,
+          singleLocId
+            ? [...ovJoin.params, matchedVariation.product_id, businessId]
+            : [...ovJoin.params, matchedVariation.product_id, businessId, ...prodLocFilter.params]
+        );
+        if (varProdRows.length > 0) {
+          const formattedVarProd = await formatProduct(varProdRows[0], { locationId: singleLocId });
+          return res.status(200).json({
+            success: true,
+            found: true,
+            match_type: 'variation',
+            matched_variation: matchedVariation,
+            product: formattedVarProd,
+          });
+        }
+      }
+    }
+
+    // 2. Fallback to master `products` (`sku` then `barcode`)
     let sql = `SELECT ${selectFields}, c.name AS category_name
          FROM products p
          ${ovJoin.joinSql}
@@ -1115,6 +1407,8 @@ async function getProductByBarcode(req, res) {
     return res.status(200).json({
       success: true,
       found: true,
+      match_type: 'product',
+      matched_variation: null,
       product: formattedBarcodeProd,
     });
   } catch (error) {
@@ -1131,7 +1425,11 @@ async function getProductByBarcode(req, res) {
  * Parses and validates location-override product columns (price, stock, tracking,
  * status, and serving schedule) against an optional fallback row.
  */
-function buildProductLocationOverrideValues(input = {}, baseRow = {}, { requirePrice = false } = {}) {
+async function buildProductLocationOverrideValues(
+  input = {},
+  baseRow = {},
+  { requirePrice = false, businessId = null, locationId = null, enforceModuleAllowed = true } = {}
+) {
   const rawPrice = input.price !== undefined ? input.price : baseRow.price;
   if (requirePrice && (rawPrice === undefined || rawPrice === null || isNaN(parseFloat(rawPrice)))) {
     return { ok: false, message: 'Valid price is required.' };
@@ -1186,6 +1484,15 @@ function buildProductLocationOverrideValues(input = {}, baseRow = {}, { requireP
   }
   const schedule = schedRes.schedule;
 
+  const prodTaxRes = await parseAndValidateProductTaxInput(input, baseRow, {
+    businessId,
+    locationId,
+    enforceModuleAllowed,
+  });
+  if (!prodTaxRes.ok) {
+    return { ok: false, statusCode: prodTaxRes.statusCode || 400, message: prodTaxRes.message };
+  }
+
   return {
     ok: true,
     trackStockBool,
@@ -1203,6 +1510,7 @@ function buildProductLocationOverrideValues(input = {}, baseRow = {}, { requireP
       serving_end_time: schedule.serving_end_time,
       serving_days: schedule.serving_days,
       serving_sequence: schedule.serving_sequence,
+      ...prodTaxRes.values,
     },
   };
 }
@@ -1210,14 +1518,18 @@ function buildProductLocationOverrideValues(input = {}, baseRow = {}, { requireP
 /**
  * Normalizes `new_location_assignments` payloads into validated override entries.
  */
-function normalizeProductNewAssignments(rawAssignments = [], fallbackRow = {}) {
+async function normalizeProductNewAssignments(rawAssignments = [], fallbackRow = {}, businessId = null) {
   const normalized = [];
   for (const entry of rawAssignments) {
     const mode = String(entry?.mode || 'same').toLowerCase();
     if (mode === 'custom' || mode === 'another') {
-      const ovRes = buildProductLocationOverrideValues(entry.values || {}, fallbackRow, { requirePrice: false });
+      const ovRes = await buildProductLocationOverrideValues(entry.values || {}, fallbackRow, {
+        requirePrice: false,
+        businessId,
+        locationId: entry.location_id || null,
+      });
       if (!ovRes.ok) {
-        return { ok: false, message: `Location ${entry.location_id}: ${ovRes.message}` };
+        return { ok: false, statusCode: ovRes.statusCode || 400, message: `Location ${entry.location_id}: ${ovRes.message}` };
       }
       normalized.push({ location_id: entry.location_id, mode: 'custom', values: ovRes.values });
     } else {
@@ -1394,13 +1706,17 @@ async function updateProduct(req, res) {
         if (srcRows.length > 0) baseRow = srcRows[0];
       }
 
-      const baseOvRes = buildProductLocationOverrideValues(req.body || {}, baseRow, { requirePrice: false });
+      const baseOvRes = await buildProductLocationOverrideValues(req.body || {}, baseRow, {
+        requirePrice: false,
+        businessId: effectiveBizId,
+        locationId: sourceLocId,
+      });
       if (!baseOvRes.ok) {
-        return res.status(400).json({ success: false, message: baseOvRes.message });
+        return res.status(baseOvRes.statusCode || 400).json({ success: false, message: baseOvRes.message });
       }
-      const normRes = normalizeProductNewAssignments(newLocationAssignments, baseRow);
+      const normRes = await normalizeProductNewAssignments(newLocationAssignments, baseRow, effectiveBizId);
       if (!normRes.ok) {
-        return res.status(400).json({ success: false, message: normRes.message });
+        return res.status(normRes.statusCode || 400).json({ success: false, message: normRes.message });
       }
       if (normRes.assignments.length === 0) {
         return res.status(400).json({ success: false, message: 'Select at least one unassigned location to add.' });
@@ -1421,8 +1737,18 @@ async function updateProduct(req, res) {
         return res.status(scopeRes.statusCode || 400).json({ success: false, message: scopeRes.message });
       }
 
+      const customVarMapByLoc = new Map();
       for (const assignment of normRes.assignments) {
         const isCustom = assignment.mode === 'custom' || assignment.mode === 'another';
+        const rawAssign = newLocationAssignments.find((na) => Number(na.location_id) === Number(assignment.location_id));
+        if (rawAssign && Array.isArray(rawAssign.values?.variation_locations)) {
+          const vm = new Map();
+          for (const vl of rawAssign.values.variation_locations) {
+            const vid = parseInt(vl?.variation_id ?? vl?.id, 10);
+            if (vid > 0) vm.set(vid, vl);
+          }
+          customVarMapByLoc.set(Number(assignment.location_id), vm);
+        }
         const vals = isCustom ? assignment.values : baseOvRes.values;
         if (vals.track_stock && vals.stock > 0) {
           try {
@@ -1436,6 +1762,14 @@ async function updateProduct(req, res) {
           }
         }
       }
+      await seedVariationLocationsForNewBranches(
+        effectiveBizId,
+        id,
+        scopeRes.updatedLocationIds,
+        sourceLocId,
+        customVarMapByLoc,
+        req.user?.id || null
+      );
 
       const previewLocId = sourceLocId || scopeRes.updatedLocationIds[0] || null;
       const previewOvJoin = previewLocId
@@ -1452,7 +1786,10 @@ async function updateProduct(req, res) {
          WHERE p.id = ?`,
         [...previewOvJoin.params, id]
       );
-      const formattedProduct = await formatProduct(updatedRows[0], { locationId: previewLocId });
+      const formattedProduct = await formatProduct(updatedRows[0], {
+        locationId: previewLocId,
+        includeVariationOverrides: true,
+      });
 
       await emitProductUpdateAndSync({
         productId: id,
@@ -1498,17 +1835,25 @@ async function updateProduct(req, res) {
       const prevLocRow = prevLocRows[0] || existing[0];
       const prevLocStock = parseInt(prevLocRow.stock, 10) || 0;
 
-      const locOvRes = buildProductLocationOverrideValues(req.body || {}, prevLocRow, { requirePrice: true });
+      const locOvRes = await buildProductLocationOverrideValues(req.body || {}, prevLocRow, {
+        requirePrice: true,
+        businessId: effectiveBizId,
+        locationId: targetLocId,
+      });
       if (!locOvRes.ok) {
-        return res.status(400).json({ success: false, message: locOvRes.message });
+        return res.status(locOvRes.statusCode || 400).json({ success: false, message: locOvRes.message });
       }
 
-      const normRes = normalizeProductNewAssignments(newLocationAssignments, {
-        ...prevLocRow,
-        ...locOvRes.values,
-      });
+      const normRes = await normalizeProductNewAssignments(
+        newLocationAssignments,
+        {
+          ...prevLocRow,
+          ...locOvRes.values,
+        },
+        effectiveBizId
+      );
       if (!normRes.ok) {
-        return res.status(400).json({ success: false, message: normRes.message });
+        return res.status(normRes.statusCode || 400).json({ success: false, message: normRes.message });
       }
 
       if (req.body?.update_master === true) {
@@ -1528,12 +1873,12 @@ async function updateProduct(req, res) {
         if (conflict) return res.status(409).json({ success: false, message: conflict });
 
         if (normalizedBarcode !== null) {
-          const [clash] = await db.execute(
-            `SELECT id, name FROM products WHERE barcode = ? AND id <> ? ${effectiveBizId ? 'AND business_id = ?' : ''} LIMIT 1`,
-            effectiveBizId ? [normalizedBarcode, id, effectiveBizId] : [normalizedBarcode, id]
-          );
-          if (clash.length > 0) {
-            return res.status(409).json({ success: false, message: `Barcode ${normalizedBarcode} is already used by "${clash[0].name}".` });
+          const bCheck = await assertUniqueProductAndVariationCodes(db, effectiveBizId, {
+            barcode: normalizedBarcode,
+            excludeProductId: id,
+          });
+          if (!bCheck.ok) {
+            return res.status(409).json({ success: false, message: bCheck.message });
           }
         }
 
@@ -1584,6 +1929,44 @@ async function updateProduct(req, res) {
         }
       }
 
+      if (Array.isArray(req.body?.variation_locations)) {
+        await applyVariationLocationOverridesForBranch(
+          effectiveBizId,
+          id,
+          targetLocId,
+          req.body.variation_locations,
+          { actorUserId: req.user?.id || null, terminalId: originTerminalId }
+        );
+      }
+
+      if (req.body?.update_master === true && (Array.isArray(req.body?.variations) || req.body?.has_variations === false)) {
+        const vConn = await db.getConnection();
+        try {
+          await vConn.beginTransaction();
+          await saveProductVariationsTransactional(vConn, {
+            businessId: effectiveBizId,
+            productId: id,
+            locationId: targetLocId,
+            targetLocationIds: scopeRes.updatedLocationIds,
+            attributes: Array.isArray(req.body?.variation_attributes) ? req.body.variation_attributes : [],
+            variations: req.body?.has_variations === false ? [] : (req.body.variations || []),
+            replaceAll: true,
+            actorUserId: req.user?.id || null,
+            terminalId: originTerminalId,
+            preserveOtherLocations: req.body?.apply_to_all_locations !== true,
+          });
+          await vConn.commit();
+        } catch (vErr) {
+          try { await vConn.rollback(); } catch (_) {}
+          if (vErr?.status && vErr.status >= 400 && vErr.status < 500) {
+            return res.status(vErr.status).json({ success: false, message: vErr.message });
+          }
+          throw vErr;
+        } finally {
+          vConn.release();
+        }
+      }
+
       const [updated] = await db.execute(
         `SELECT ${buildEffectiveProductSelectSql('p', 'pl_ov', { singleLoc: true })}, c.name AS category_name
          FROM products p
@@ -1592,7 +1975,10 @@ async function updateProduct(req, res) {
          WHERE p.id = ?`,
         [targetLocId, id]
       );
-      const formattedProduct = await formatProduct(updated[0], { locationId: targetLocId });
+      const formattedProduct = await formatProduct(updated[0], {
+        locationId: targetLocId,
+        includeVariationOverrides: true,
+      });
 
       await emitProductUpdateAndSync({
         productId: id,
@@ -1670,9 +2056,13 @@ async function updateProduct(req, res) {
     const baseProdRow = baseProdRows[0] || existing[0];
     const prevMasterStock = parseInt(baseProdRow.stock, 10) || 0;
 
-    const masterOvRes = buildProductLocationOverrideValues(req.body || {}, baseProdRow, { requirePrice: true });
+    const masterOvRes = await buildProductLocationOverrideValues(req.body || {}, baseProdRow, {
+      requirePrice: true,
+      businessId: effectiveBizId,
+      locationId: req.locationId || oldLocIds[0] || null,
+    });
     if (!masterOvRes.ok) {
-      return res.status(400).json({
+      return res.status(masterOvRes.statusCode || 400).json({
         success: false,
         message: masterOvRes.message,
       });
@@ -1687,18 +2077,14 @@ async function updateProduct(req, res) {
     }
 
     if (normalizedBarcode !== null) {
-      let barcodeClashSql = 'SELECT id, name FROM products WHERE barcode = ? AND id <> ?';
-      const barcodeClashParams = [normalizedBarcode, id];
-      if (effectiveBizId) {
-        barcodeClashSql += ' AND business_id = ?';
-        barcodeClashParams.push(effectiveBizId);
-      }
-      barcodeClashSql += ' LIMIT 1';
-      const [clash] = await db.execute(barcodeClashSql, barcodeClashParams);
-      if (clash.length > 0) {
+      const bCheck = await assertUniqueProductAndVariationCodes(db, effectiveBizId, {
+        barcode: normalizedBarcode,
+        excludeProductId: id,
+      });
+      if (!bCheck.ok) {
         return res.status(409).json({
           success: false,
-          message: `Barcode ${normalizedBarcode} is already used by "${clash[0].name}".`,
+          message: bCheck.message,
         });
       }
     }
@@ -1786,6 +2172,53 @@ async function updateProduct(req, res) {
       }
     }
 
+    const removedLocIds = oldLocIds.filter((lid) => !nextLocationIds.includes(lid));
+    if (removedLocIds.length > 0) {
+      const rPh = removedLocIds.map(() => '?').join(', ');
+      await db.execute(
+        `DELETE FROM product_variation_locations WHERE product_id = ? AND business_id = ? AND location_id IN (${rPh})`,
+        [id, effectiveBizId, ...removedLocIds]
+      );
+    }
+    if (addedLocIds.length > 0) {
+      await seedVariationLocationsForNewBranches(
+        effectiveBizId,
+        id,
+        addedLocIds,
+        oldLocIds[0] || null,
+        new Map(),
+        req.user?.id || null
+      );
+    }
+
+    if (validProductType !== 'combo' && (Array.isArray(req.body?.variations) || req.body?.has_variations === false)) {
+      const vConn = await db.getConnection();
+      try {
+        await vConn.beginTransaction();
+        await saveProductVariationsTransactional(vConn, {
+          businessId: effectiveBizId,
+          productId: id,
+          locationId: req.locationId ? Number(req.locationId) : null,
+          targetLocationIds: nextLocationIds,
+          attributes: Array.isArray(req.body?.variation_attributes) ? req.body.variation_attributes : [],
+          variations: req.body?.has_variations === false ? [] : (req.body.variations || []),
+          replaceAll: true,
+          actorUserId: req.user?.id || null,
+          terminalId: originTerminalId,
+          preserveOtherLocations: req.body?.apply_to_all_locations !== true,
+        });
+        await vConn.commit();
+      } catch (vErr) {
+        try { await vConn.rollback(); } catch (_) {}
+        if (vErr?.status && vErr.status >= 400 && vErr.status < 500) {
+          return res.status(vErr.status).json({ success: false, message: vErr.message });
+        }
+        throw vErr;
+      } finally {
+        vConn.release();
+      }
+    }
+
     const updatedOvJoin = stockLocId
       ? {
           joinSql: 'LEFT JOIN product_locations pl_ov ON pl_ov.product_id = p.id AND pl_ov.location_id = ?',
@@ -1801,8 +2234,7 @@ async function updateProduct(req, res) {
       [...updatedOvJoin.params, id]
     );
 
-    const formattedProduct = await formatProduct(updated[0]);
-    const removedLocIds = oldLocIds.filter((lid) => !nextLocationIds.includes(lid));
+    const formattedProduct = await formatProduct(updated[0], { includeVariationOverrides: true });
     await emitProductUpdateAndSync({
       productId: id,
       effectiveBizId,
@@ -2441,10 +2873,19 @@ async function getProductSyncDelta(req, res) {
       const [rows] = await db.execute(selectSql, selectParams);
 
       const formattedBatch = await Promise.all(
-        rows.map((row) => formatProduct(row, { skipModifierSets: true, locationId: syncLocId || null }))
+        rows.map((row) =>
+          formatProduct(row, {
+            skipModifierSets: true,
+            skipVariations: true,
+            locationId: syncLocId || null,
+          })
+        )
       );
       await attachModifierSetsToFormattedProducts(db, bizIdToFilter, formattedBatch, {
         locationId: syncLocId,
+      });
+      await attachVariationsToProducts(db, bizIdToFilter, formattedBatch, {
+        locationId: syncLocId || null,
       });
 
       const foundIds = new Set();

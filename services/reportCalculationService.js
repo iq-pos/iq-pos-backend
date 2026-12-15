@@ -1088,7 +1088,7 @@ async function calculateHourlyReportData(
              COALESCE(SUM(
                GREATEST(0,
                  (CASE
-                   WHEN tax_amount IS NOT NULL AND tax_amount > 0 THEN tax_amount
+                   WHEN tax_amount IS NOT NULL AND (tax_amount > 0 OR tax_breakdown IS NOT NULL) THEN tax_amount
                    WHEN applied_coupon_id IS NOT NULL OR COALESCE(coupon_discount_amount, 0) > 0 THEN COALESCE(tax_amount, 0)
                    WHEN tax_percentage IS NOT NULL AND tax_percentage > 0 THEN ROUND(GREATEST(0, subtotal - COALESCE(discount_amount, 0)) * (tax_percentage / 100.0), 2)
                    WHEN grand_total > GREATEST(0, subtotal - COALESCE(discount_amount, 0)) THEN ROUND(grand_total - GREATEST(0, subtotal - COALESCE(discount_amount, 0)), 2)

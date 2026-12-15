@@ -4,6 +4,7 @@ const db = require('../config/db');
 const { JWT_SECRET } = require('../middleware/superAdminMiddleware');
 const { toDateString, isExpired } = require('../utils/license');
 const { deactivateSalesCommissionConfig } = require('../services/commissionService');
+const { deactivateProductBasedTaxSetting } = require('../utils/taxHelper');
 
 const SECRET_REGISTRATION_KEY = '9025420000';
 
@@ -259,6 +260,7 @@ function formatSuperAdminLocation(row, defaultLocationId = null, counts = {}) {
     module_stock_management: Boolean(row.module_stock_management),
     module_smart_ordering: Boolean(row.module_smart_ordering),
     module_sales_commission: Boolean(row.module_sales_commission),
+    module_product_tax: Boolean(row.module_product_tax),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -361,7 +363,8 @@ async function resolveTargetLocation(req, business) {
               expiration_date, renewal_date, COALESCE(renewal_status, 'None') AS renewal_status,
               module_dine_in, module_quick_sale, module_analytics_dashboard,
               module_printers, module_barcode, module_email_configuration,
-              module_stock_management, module_smart_ordering, module_sales_commission
+              module_stock_management, module_smart_ordering, module_sales_commission,
+              module_product_tax
          FROM locations
         WHERE id = ? AND business_id = ?
         LIMIT 1`,
@@ -382,7 +385,8 @@ async function resolveTargetLocation(req, business) {
             expiration_date, renewal_date, COALESCE(renewal_status, 'None') AS renewal_status,
             module_dine_in, module_quick_sale, module_analytics_dashboard,
             module_printers, module_barcode, module_email_configuration,
-            module_stock_management, module_smart_ordering, module_sales_commission
+            module_stock_management, module_smart_ordering, module_sales_commission,
+            module_product_tax
        FROM locations
       WHERE business_id = ?
       ORDER BY (id = ?) DESC, is_default DESC, CASE WHEN status = 'Active' THEN 0 ELSE 1 END, id ASC
@@ -442,6 +446,7 @@ async function getBusinesses(req, res) {
               l.module_dine_in, l.module_quick_sale, l.module_analytics_dashboard,
               l.module_printers, l.module_barcode, l.module_email_configuration,
               l.module_stock_management, l.module_smart_ordering, l.module_sales_commission,
+              l.module_product_tax,
               l.created_at, l.updated_at, b.default_location_id
          FROM locations l
          LEFT JOIN businesses b ON b.business_id = l.business_id
@@ -555,6 +560,7 @@ async function getBusinessById(req, res) {
               l.module_dine_in, l.module_quick_sale, l.module_analytics_dashboard,
               l.module_printers, l.module_barcode, l.module_email_configuration,
               l.module_stock_management, l.module_smart_ordering, l.module_sales_commission,
+              l.module_product_tax,
               l.created_at, l.updated_at
          FROM locations l
         WHERE l.business_id = ?
@@ -658,6 +664,7 @@ async function updateBusinessModules(req, res) {
       module_stock_management,
       module_smart_ordering,
       module_sales_commission,
+      module_product_tax,
     } = req.body || {};
 
     const toFlag = (v) => (v === true || v === 1 || v === '1' ? 1 : 0);
@@ -672,6 +679,7 @@ async function updateBusinessModules(req, res) {
     const stock = toFlag(module_stock_management);
     const smartOrdering = toFlag(module_smart_ordering);
     const salesCommission = toFlag(module_sales_commission);
+    const productTax = toFlag(module_product_tax);
 
     const business = await resolveBusinessRecord(id);
     if (!business) {
@@ -700,7 +708,8 @@ async function updateBusinessModules(req, res) {
               module_email_configuration = ?,
               module_stock_management = ?,
               module_smart_ordering = ?,
-              module_sales_commission = ?
+              module_sales_commission = ?,
+              module_product_tax = ?
         WHERE id = ? AND business_id = ?`,
       [
         dineIn,
@@ -712,6 +721,7 @@ async function updateBusinessModules(req, res) {
         stock,
         smartOrdering,
         salesCommission,
+        productTax,
         targetLoc.id,
         business.business_id,
       ]
@@ -721,6 +731,9 @@ async function updateBusinessModules(req, res) {
     // deactivate Customer Admin sales_commission_configs for THIS location only.
     if (salesCommission === 0 && business.business_id) {
       await deactivateSalesCommissionConfig(db, business.business_id, targetLoc.id);
+    }
+    if (productTax === 0 && business.business_id) {
+      await deactivateProductBasedTaxSetting(db, business.business_id, targetLoc.id);
     }
 
     return res.status(200).json({
@@ -739,6 +752,7 @@ async function updateBusinessModules(req, res) {
         module_stock_management: Boolean(stock),
         module_smart_ordering: Boolean(smartOrdering),
         module_sales_commission: Boolean(salesCommission),
+        module_product_tax: Boolean(productTax),
       },
     });
   } catch (error) {

@@ -37,7 +37,7 @@ async function ensureDynamicQrTable() {
  * Builds the customer Smart Ordering URL containing a dynamic session token.
  */
 function buildDynamicTableQrUrl(baseUrl, tableId, businessId, token, locationId = null) {
-  const cleanBase = String(baseUrl || 'http://localhost:5173').replace(/\/+$/, '');
+  const cleanBase = String(baseUrl || 'https://iq-smart-ordering.vercel.app').replace(/\/+$/, '');
   const params = new URLSearchParams();
   params.set('tableId', String(tableId));
   if (businessId) {

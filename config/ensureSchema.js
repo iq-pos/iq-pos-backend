@@ -421,10 +421,11 @@ async function ensureKitchenTicketsSchema() {
       await db.query(`
         CREATE TABLE kitchen_tickets (
           id                    INT AUTO_INCREMENT PRIMARY KEY,
-          order_id              INT          NOT NULL,
-          order_number          VARCHAR(20)  NOT NULL,
-          order_type            ENUM('QuickSale','DineIn') NOT NULL DEFAULT 'QuickSale',
-          business_id           CHAR(3)      NOT NULL,
+          order_id              INT          NULL,
+          delivery_order_id     INT          NULL,
+          order_number          VARCHAR(50)  NOT NULL,
+          order_type            ENUM('QuickSale','DineIn','Delivery') NOT NULL DEFAULT 'QuickSale',
+          business_id           VARCHAR(50)  NOT NULL,
           table_id              INT          NULL,
           table_name            VARCHAR(100) NULL,
           customer_name         VARCHAR(150) NULL,
@@ -435,17 +436,52 @@ async function ensureKitchenTicketsSchema() {
           created_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at            TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                                 ON UPDATE CURRENT_TIMESTAMP,
-          KEY idx_kitchen_tickets_order    (order_id),
-          KEY idx_kitchen_tickets_business (business_id),
-          KEY idx_kitchen_tickets_status   (kitchen_ticket_status),
-          KEY idx_kitchen_tickets_type     (order_type)
+          KEY idx_kitchen_tickets_order          (order_id),
+          KEY idx_kitchen_tickets_delivery_order (delivery_order_id),
+          KEY idx_kitchen_tickets_business       (business_id),
+          KEY idx_kitchen_tickets_status         (kitchen_ticket_status),
+          KEY idx_kitchen_tickets_type           (order_type)
         )
       `);
       console.log('🛠️  Created table kitchen_tickets');
     } else {
       await ensureColumnLength('kitchen_tickets', 'business_id', 'VARCHAR(50) NOT NULL', 50);
+      await ensureColumn('kitchen_tickets', 'delivery_order_id', 'INT NULL');
       await ensureColumn('kitchen_tickets', 'items', 'LONGTEXT NULL');
       await ensureColumn('kitchen_tickets', 'void_items', 'LONGTEXT NULL');
+    }
+
+    // Allow NULL order_id on kitchen_tickets so Food Delivery orders (before
+    // promotion to main orders) can maintain their own Kitchen Mode lifecycle
+    // without ever colliding with orders.id or violating NOT NULL / FK rules.
+    if (await tableExists('kitchen_tickets')) {
+      const [ordIdCols] = await db.execute(
+        `SELECT IS_NULLABLE
+           FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'kitchen_tickets'
+            AND COLUMN_NAME = 'order_id'`
+      );
+      if (ordIdCols.length > 0 && String(ordIdCols[0].IS_NULLABLE || '').toUpperCase() === 'NO') {
+        await db.query('ALTER TABLE kitchen_tickets MODIFY COLUMN order_id INT NULL');
+        console.log('🛠️  Updated kitchen_tickets.order_id to allow NULL for Delivery tickets');
+      }
+
+      const [ktTypeCols] = await db.execute(
+        `SELECT COLUMN_TYPE
+           FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'kitchen_tickets'
+            AND COLUMN_NAME = 'order_type'`
+      );
+      if (ktTypeCols.length > 0 && !String(ktTypeCols[0].COLUMN_TYPE || '').includes("'Delivery'")) {
+        await db.query(
+          "ALTER TABLE kitchen_tickets MODIFY COLUMN order_type ENUM('QuickSale', 'DineIn', 'Delivery') NOT NULL DEFAULT 'QuickSale'"
+        );
+        console.log("🛠️  Extended kitchen_tickets.order_type ENUM with 'Delivery'");
+      }
+
+      await ensureUniqueIndex('kitchen_tickets', 'uniq_kt_delivery_order_id', 'delivery_order_id');
     }
   } catch (error) {
     console.error('⚠️  ensureKitchenTicketsSchema failed:', error.message);
@@ -484,7 +520,7 @@ async function ensureCustomerSchema() {
 
       await db.query(`
         INSERT INTO settings (setting_key, setting_value) 
-        VALUES ('smart_ordering_base_url', 'http://localhost:5173') 
+        VALUES ('smart_ordering_base_url', 'https://iq-smart-ordering.vercel.app') 
         ON DUPLICATE KEY UPDATE setting_key = setting_key
       `);
 
@@ -516,9 +552,15 @@ async function ensureCustomerSchema() {
         VALUES ('customer_points_enabled', 'true') 
         ON DUPLICATE KEY UPDATE setting_key = setting_key
       `);
+
+      await db.query(`
+        INSERT INTO settings (setting_key, setting_value) 
+        VALUES ('smart_order_guest_login_enabled', 'true') 
+        ON DUPLICATE KEY UPDATE setting_key = setting_key
+      `);
     }
 
-    // Create customers table
+    // Create customers table (business-scoped via (business_id, phone), shared across all locations)
     if (!(await tableExists('customers'))) {
       await db.query(`
         CREATE TABLE customers (
@@ -527,6 +569,9 @@ async function ensureCustomerSchema() {
           name          VARCHAR(150) NOT NULL,
           phone         VARCHAR(30)  NULL,
           password_hash VARCHAR(255) NULL,
+          dob           DATE         NULL,
+          email         VARCHAR(255) NULL,
+          address       TEXT         NULL,
           credits       DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
           points        INT NOT NULL DEFAULT 0,
           status        ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
@@ -544,6 +589,9 @@ async function ensureCustomerSchema() {
       await ensureColumn('customers', 'phone', 'VARCHAR(30) NULL');
       await ensureNullable('customers', 'phone', 'VARCHAR(30)');
       await ensureColumn('customers', 'password_hash', 'VARCHAR(255) NULL');
+      await ensureColumn('customers', 'dob', 'DATE NULL');
+      await ensureColumn('customers', 'email', 'VARCHAR(255) NULL');
+      await ensureColumn('customers', 'address', 'TEXT NULL');
       await ensureColumn('customers', 'credits', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
       await ensureColumn('customers', 'points', 'INT NOT NULL DEFAULT 0');
       await ensureColumn('customers', 'status', "ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active'");
@@ -561,6 +609,29 @@ async function ensureCustomerSchema() {
           [String(adminBiz[0].business_id).trim()]
         );
       }
+    }
+
+    // Drop legacy customer_locations table if present (customers are business-scoped, shared across locations)
+    await db.query('DROP TABLE IF EXISTS customer_locations');
+
+    // Seed business-specific smart_order_guest_login_enabled (location_id = 0) when missing
+    if (
+      (await tableExists('businesses')) &&
+      (await columnExists('settings', 'business_id')) &&
+      (await columnExists('settings', 'location_id'))
+    ) {
+      await db.query(`
+        INSERT IGNORE INTO settings (business_id, location_id, setting_key, setting_value, order_type)
+        SELECT DISTINCT b.business_id, 0, 'smart_order_guest_login_enabled', 'true', 0
+          FROM businesses b
+         WHERE b.business_id IS NOT NULL
+           AND TRIM(b.business_id) <> ''
+           AND NOT EXISTS (
+             SELECT 1 FROM settings s
+              WHERE s.business_id = b.business_id
+                AND s.setting_key = 'smart_order_guest_login_enabled'
+           )
+      `);
     }
 
     // ── Customer Credit Transactions Table (Top-Up transactions only) ──
@@ -812,7 +883,7 @@ async function ensureFloorTableSchema() {
       await ensureColumn('orders', 'table_id', 'INT NULL');
       await ensureColumn('orders', 'table_name', 'VARCHAR(100) NULL');
       await ensureColumn('orders', 'pax', 'INT NOT NULL DEFAULT 1');
-      await ensureColumn('orders', 'order_type', "ENUM('QuickSale', 'DineIn') NOT NULL DEFAULT 'QuickSale'");
+      await ensureColumn('orders', 'order_type', "ENUM('QuickSale', 'DineIn', 'Delivery') NOT NULL DEFAULT 'QuickSale'");
     }
   } catch (error) {
     console.error('⚠️  ensureFloorTableSchema failed:', error.message);
@@ -1879,6 +1950,7 @@ async function ensureBusinessModulesSchema() {
     await ensureColumn('users', 'module_stock_management', 'TINYINT(1) NOT NULL DEFAULT 0');
     await ensureColumn('users', 'module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0');
     await ensureColumn('users', 'module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0');
+    await ensureColumn('users', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
     await ensureColumn('users', 'renewal_date', 'DATE NULL');
 
     // Ensure Quick Sale is enabled (1) by default on existing businesses
@@ -1900,6 +1972,7 @@ async function ensureBusinessModulesSchema() {
           module_stock_management TINYINT(1) NOT NULL DEFAULT 0,
           module_smart_ordering TINYINT(1) NOT NULL DEFAULT 0,
           module_sales_commission TINYINT(1) NOT NULL DEFAULT 0,
+          module_product_tax TINYINT(1) NOT NULL DEFAULT 0,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_pos_modules_business (business_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1916,6 +1989,7 @@ async function ensureBusinessModulesSchema() {
       await ensureColumn('pos_modules', 'module_stock_management', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('pos_modules', 'module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('pos_modules', 'module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('pos_modules', 'updated_at', 'TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
       await ensureIndex('pos_modules', 'idx_pos_modules_business', 'business_id');
     }
@@ -1932,9 +2006,10 @@ async function ensureBusinessModulesSchema() {
         module_email_configuration,
         module_stock_management,
         module_smart_ordering,
-        module_sales_commission
+        module_sales_commission,
+        module_product_tax
       )
-      SELECT DISTINCT u.business_id, 0, 1, 0, 0, 0, 0, 0, 0, 0
+      SELECT DISTINCT u.business_id, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0
       FROM users u
       WHERE (u.role = 'Admin' OR u.company_name IS NOT NULL)
         AND u.business_id IS NOT NULL
@@ -2272,6 +2347,172 @@ async function ensureMultiTaxSchema() {
     console.log('🛠️  Ensured Multi-Tax, Tax Groups & Order Tax Snapshot schema');
   } catch (error) {
     console.error('⚠️  ensureMultiTaxSchema failed:', error.message);
+  }
+}
+
+async function ensureProductWiseTaxSchema() {
+  try {
+    if (await tableExists('locations')) {
+      await ensureColumn('locations', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
+    }
+    if (await tableExists('pos_modules')) {
+      await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
+    }
+    if (await tableExists('users')) {
+      await ensureColumn('users', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
+    }
+    if (await tableExists('product_locations')) {
+      await ensureColumn('product_locations', 'product_tax_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('product_locations', 'product_tax_type', 'VARCHAR(32) NULL DEFAULT NULL');
+      await ensureColumn('product_locations', 'product_tax_id', 'INT NULL DEFAULT NULL');
+      await ensureColumn('product_locations', 'product_tax_group_id', 'INT NULL DEFAULT NULL');
+      await ensureColumn('product_locations', 'product_tax_name', 'VARCHAR(100) NULL DEFAULT NULL');
+      await ensureColumn('product_locations', 'product_tax_percentage', 'DECIMAL(5, 2) NULL DEFAULT NULL');
+      await ensureIndex('product_locations', 'idx_pl_product_tax', 'business_id, location_id, product_tax_enabled');
+    }
+
+    console.log('🛠️  Ensured Product-Wise Tax module & product_locations schema');
+  } catch (error) {
+    console.error('⚠️  ensureProductWiseTaxSchema failed:', error.message);
+  }
+}
+
+async function ensureProductVariationsSchema() {
+  try {
+    if (await tableExists('products')) {
+      await ensureColumn('products', 'has_variations', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureIndex('products', 'idx_products_biz_var', 'business_id, has_variations');
+    }
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS variation_attributes (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        business_id VARCHAR(50) NOT NULL,
+        name VARCHAR(100) NOT NULL,
+        display_order INT NOT NULL DEFAULT 0,
+        status ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+        is_deleted TINYINT(1) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_va_biz_status (business_id, is_deleted, status, display_order),
+        UNIQUE KEY uq_va_biz_name (business_id, name)
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS variation_options (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        business_id VARCHAR(50) NOT NULL,
+        attribute_id INT NOT NULL,
+        name VARCHAR(100) NOT NULL,
+        color_hex VARCHAR(16) NULL DEFAULT NULL,
+        display_order INT NOT NULL DEFAULT 0,
+        status ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+        is_deleted TINYINT(1) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_vo_attribute FOREIGN KEY (attribute_id) REFERENCES variation_attributes(id) ON DELETE CASCADE,
+        KEY idx_vo_attr_order (attribute_id, is_deleted, display_order),
+        UNIQUE KEY uq_vo_attr_name (business_id, attribute_id, name)
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS product_variation_attributes (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        business_id VARCHAR(50) NOT NULL,
+        product_id INT NOT NULL,
+        attribute_id INT NOT NULL,
+        display_order INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT fk_pva_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+        CONSTRAINT fk_pva_attribute FOREIGN KEY (attribute_id) REFERENCES variation_attributes(id) ON DELETE CASCADE,
+        UNIQUE KEY uq_pva_prod_attr (product_id, attribute_id),
+        KEY idx_pva_biz_prod (business_id, product_id, display_order)
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS product_variations (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        business_id VARCHAR(50) NOT NULL,
+        product_id INT NOT NULL,
+        variation_key VARCHAR(255) NOT NULL,
+        combination_label VARCHAR(255) NOT NULL,
+        sku VARCHAR(64) NULL DEFAULT NULL,
+        barcode VARCHAR(64) NULL DEFAULT NULL,
+        image_url VARCHAR(255) NULL DEFAULT NULL,
+        is_default TINYINT(1) NOT NULL DEFAULT 0,
+        is_deleted TINYINT(1) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_pv_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+        UNIQUE KEY uq_pv_prod_key (product_id, variation_key),
+        UNIQUE KEY uq_pv_biz_sku (business_id, sku),
+        UNIQUE KEY uq_pv_biz_barcode (business_id, barcode),
+        KEY idx_pv_biz_prod (business_id, product_id, is_deleted)
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS product_variation_options (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        business_id VARCHAR(50) NOT NULL,
+        variation_id INT NOT NULL,
+        attribute_id INT NOT NULL,
+        option_id INT NOT NULL,
+        CONSTRAINT fk_pvo_variation FOREIGN KEY (variation_id) REFERENCES product_variations(id) ON DELETE CASCADE,
+        CONSTRAINT fk_pvo_attribute FOREIGN KEY (attribute_id) REFERENCES variation_attributes(id) ON DELETE CASCADE,
+        CONSTRAINT fk_pvo_option FOREIGN KEY (option_id) REFERENCES variation_options(id) ON DELETE CASCADE,
+        UNIQUE KEY uq_pvo_var_attr (variation_id, attribute_id),
+        KEY idx_pvo_option (option_id),
+        KEY idx_pvo_attr_opt (business_id, attribute_id, option_id)
+      )
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS product_variation_locations (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        business_id VARCHAR(50) NOT NULL,
+        product_id INT NOT NULL,
+        variation_id INT NOT NULL,
+        location_id INT NOT NULL,
+        price DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+        stock INT NOT NULL DEFAULT 0,
+        track_stock TINYINT(1) NOT NULL DEFAULT 0,
+        stock_status ENUM('InStock', 'OutOfStock') NOT NULL DEFAULT 'InStock',
+        status ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_pvl_variation FOREIGN KEY (variation_id) REFERENCES product_variations(id) ON DELETE CASCADE,
+        CONSTRAINT fk_pvl_location FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE,
+        UNIQUE KEY uq_pvl_var_loc (variation_id, location_id),
+        KEY idx_pvl_biz_loc_prod (business_id, location_id, product_id),
+        KEY idx_pvl_loc_status (business_id, location_id, status, stock_status)
+      )
+    `);
+
+    if (await tableExists('order_items')) {
+      await ensureColumn('order_items', 'variation_id', 'INT NULL DEFAULT NULL');
+      await ensureColumn('order_items', 'variation_sku', 'VARCHAR(64) NULL DEFAULT NULL');
+      await ensureColumn('order_items', 'variation_barcode', 'VARCHAR(64) NULL DEFAULT NULL');
+      await ensureColumn('order_items', 'variation_label', 'VARCHAR(255) NULL DEFAULT NULL');
+      await ensureColumn('order_items', 'variation_options_json', 'JSON NULL DEFAULT NULL');
+      await ensureIndex('order_items', 'idx_order_items_variation', 'variation_id');
+    }
+
+    if (await tableExists('stock_movements')) {
+      await ensureColumn('stock_movements', 'variation_id', 'INT NULL DEFAULT NULL');
+      await ensureIndex(
+        'stock_movements',
+        'idx_sm_biz_loc_var_created',
+        'business_id, location_id, variation_id, created_at'
+      );
+    }
+
+    console.log('🛠️  Ensured Product Variations schema');
+  } catch (error) {
+    console.error('⚠️  ensureProductVariationsSchema failed:', error.message);
   }
 }
 
@@ -3125,6 +3366,12 @@ async function ensureJunctionOverrideColumns() {
         ['serving_end_time', 'TIME NULL DEFAULT NULL'],
         ['serving_days', 'VARCHAR(64) NULL DEFAULT NULL'],
         ['serving_sequence', 'INT NULL DEFAULT NULL'],
+        ['product_tax_enabled', 'TINYINT(1) NOT NULL DEFAULT 0'],
+        ['product_tax_type', 'VARCHAR(32) NULL DEFAULT NULL'],
+        ['product_tax_id', 'INT NULL DEFAULT NULL'],
+        ['product_tax_group_id', 'INT NULL DEFAULT NULL'],
+        ['product_tax_name', 'VARCHAR(100) NULL DEFAULT NULL'],
+        ['product_tax_percentage', 'DECIMAL(5, 2) NULL DEFAULT NULL'],
         ['updated_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'],
       ],
       backfillSql: `
@@ -3430,6 +3677,7 @@ async function ensureLocationSchema() {
       ['module_stock_management', 'TINYINT(1) NOT NULL DEFAULT 0'],
       ['module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0'],
       ['module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      ['module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0'],
     ];
     const addedLocLicenseCols = new Map();
 
@@ -3466,6 +3714,7 @@ async function ensureLocationSchema() {
           module_stock_management    TINYINT(1) NOT NULL DEFAULT 0,
           module_smart_ordering      TINYINT(1) NOT NULL DEFAULT 0,
           module_sales_commission    TINYINT(1) NOT NULL DEFAULT 0,
+          module_product_tax         TINYINT(1) NOT NULL DEFAULT 0,
           created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY uq_locations_biz_code (business_id, location_code),
@@ -3667,6 +3916,7 @@ async function ensureLocationSchema() {
           'module_stock_management',
           'module_smart_ordering',
           'module_sales_commission',
+          'module_product_tax',
         ];
         for (const mCol of moduleBoolCols) {
           if (!bizColsPresent.includes(mCol)) continue;
@@ -3745,7 +3995,6 @@ async function ensureLocationSchema() {
       'tax_groups',
       'printer_groups',
       'users',
-      'customers',
       'smart_order_images',
     ];
 
@@ -4080,7 +4329,6 @@ async function ensureLocationSchema() {
       { table: 'tax_group_locations', parent: 'tax_groups', fk: 'tax_group_id', short: 'txgl' },
       { table: 'printer_group_locations', parent: 'printer_groups', fk: 'printer_group_id', short: 'pgl' },
       { table: 'user_locations', parent: 'users', fk: 'user_id', short: 'ul' },
-      { table: 'customer_locations', parent: 'customers', fk: 'customer_id', short: 'cul' },
       { table: 'smart_order_image_locations', parent: 'smart_order_images', fk: 'image_id', short: 'soil' },
     ];
 
@@ -4128,6 +4376,9 @@ async function ensureLocationSchema() {
         );
       }
     }
+
+    // Drop obsolete customer_locations junction table if it still exists (customers belong to business_id only)
+    await db.query('DROP TABLE IF EXISTS customer_locations');
 
     // 6b. Ensure per-location override columns & one-time initial backfills on *_locations tables
     await ensureJunctionOverrideColumns();
@@ -4432,7 +4683,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
 
   const kvDefaults = [
     ['register_with_password', 'false', 0],
-    ['smart_ordering_base_url', 'http://localhost:5173', 0],
+    ['smart_ordering_base_url', 'https://iq-smart-ordering.vercel.app', 0],
     ['enable_delivery_module', 'false', 0],
     ['show_product_images', 'true', 0],
     ['customer_credits_enabled', 'true', 0],
@@ -4448,6 +4699,9 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
     ['points_value', '100', 0],
     ['points_min_order_amount', '10.00', 0],
     ['points_redeem_amount', '1.00', 0],
+    ['kds_sync_window_minutes', '15', 0],
+    ['direct_close_ticket', 'true', 0],
+    ['product_based_tax_enabled', 'false', 0],
   ];
 
   // Preserve any pre-existing location_id=0 settings before filling remaining defaults
@@ -4456,12 +4710,20 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
     [bizId]
   );
   for (const row of legacySettings) {
+    // Business-wide Smart Ordering keys remain at location_id = 0 rather than duplicated per branch
+    if (row.setting_key === 'smart_order_guest_login_enabled') continue;
     await runner.execute(
       `INSERT IGNORE INTO settings (business_id, location_id, setting_key, setting_value, order_type)
        VALUES (?, ?, ?, ?, ?)`,
       [bizId, locId, row.setting_key, row.setting_value, row.order_type != null ? row.order_type : 0]
     );
   }
+
+  await runner.execute(
+    `INSERT IGNORE INTO settings (business_id, location_id, setting_key, setting_value, order_type)
+     VALUES (?, 0, 'smart_order_guest_login_enabled', 'true', 0)`,
+    [bizId]
+  );
 
   for (const [key, val, orderType] of kvDefaults) {
     await runner.execute(
@@ -4476,7 +4738,8 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
     const [existingPm] = await runner.execute(
       `SELECT module_dine_in, module_quick_sale, module_analytics_dashboard,
               module_printers, module_barcode, module_email_configuration,
-              module_stock_management, module_smart_ordering, module_sales_commission
+              module_stock_management, module_smart_ordering, module_sales_commission,
+              module_product_tax
          FROM pos_modules
         WHERE business_id = ?
         ORDER BY location_id ASC LIMIT 1`,
@@ -4489,8 +4752,8 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
            business_id, location_id, module_dine_in, module_quick_sale,
            module_analytics_dashboard, module_printers, module_barcode,
            module_email_configuration, module_stock_management,
-           module_smart_ordering, module_sales_commission
-         ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+           module_smart_ordering, module_sales_commission, module_product_tax
+         ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           bizId,
           locId,
@@ -4502,6 +4765,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
           pm.module_stock_management ? 1 : 0,
           pm.module_smart_ordering ? 1 : 0,
           pm.module_sales_commission ? 1 : 0,
+          pm.module_product_tax ? 1 : 0,
         ]
       );
     }
@@ -4517,6 +4781,126 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
   }
 
   await ensureDefaultPaymentMethodsForLocation(bizId, locId, runner);
+}
+
+/**
+ * Ensures columns needed for Offline POS synchronization and KDS recovery
+ * exist on `orders` (before `ensureTransactionsSchema` mirrors them onto
+ * `transactions`), `order_items`, `kitchen_tickets`, `cash_shifts`, and
+ * `cash_float_transactions`.
+ */
+async function ensureOfflinePosSchema() {
+  try {
+    if (await tableExists('orders')) {
+      await ensureColumn('orders', 'client_order_uuid', 'VARCHAR(64) NULL');
+      await ensureColumn('orders', 'offline_order_number', 'VARCHAR(50) NULL');
+      await ensureColumn('orders', 'offline_created_at', 'DATETIME NULL');
+      await ensureColumn('orders', 'synced_at', 'DATETIME NULL');
+      await ensureColumn('orders', 'is_offline_synced', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('orders', 'notes', 'TEXT NULL');
+      await ensureColumn('orders', 'revision_number', 'INT NOT NULL DEFAULT 1');
+      await ensureColumn('orders', 'last_terminal_id', 'INT NULL');
+      await ensureColumn('orders', 'last_terminal_name', 'VARCHAR(100) NULL');
+    }
+
+    if (await tableExists('order_items')) {
+      await ensureColumn('order_items', 'notes', 'TEXT NULL');
+    }
+
+    if (await tableExists('kitchen_tickets')) {
+      await ensureColumnLength('kitchen_tickets', 'order_number', 'VARCHAR(50) NOT NULL', 50);
+      await ensureColumn('kitchen_tickets', 'client_order_uuid', 'VARCHAR(64) NULL');
+      await ensureColumn('kitchen_tickets', 'client_ticket_uuid', 'VARCHAR(64) NULL');
+      await ensureColumn('kitchen_tickets', 'offline_created_at', 'DATETIME NULL');
+      await ensureColumn('kitchen_tickets', 'notes', 'TEXT NULL');
+    }
+
+    if (await tableExists('cash_shifts')) {
+      await ensureColumn('cash_shifts', 'client_shift_uuid', 'VARCHAR(64) NULL');
+      await ensureColumn('cash_shifts', 'location_id', 'INT NULL');
+      await ensureColumn('cash_shifts', 'is_offline_synced', 'TINYINT(1) NOT NULL DEFAULT 0');
+    }
+
+    if (await tableExists('cash_float_transactions')) {
+      await ensureColumn('cash_float_transactions', 'client_tx_uuid', 'VARCHAR(64) NULL');
+    }
+  } catch (error) {
+    console.error('⚠️  ensureOfflinePosSchema failed:', error.message);
+  }
+}
+
+/**
+ * Ensures unique idempotency keys, KDS pagination indexes, and default
+ * `kds_sync_window_minutes` / `direct_close_ticket` settings rows after
+ * `transactions` and multi-location backfills have completed.
+ */
+async function ensureOfflinePosIndexes() {
+  try {
+    if (await tableExists('orders')) {
+      await ensureUniqueIndex('orders', 'uniq_orders_biz_client_uuid', 'business_id, client_order_uuid');
+    }
+    if (await tableExists('transactions')) {
+      await ensureUniqueIndex('transactions', 'uniq_tx_biz_client_uuid', 'business_id, client_order_uuid');
+    }
+    if (await tableExists('kitchen_tickets')) {
+      try {
+        const [dupCheck] = await db.execute(
+          'SELECT order_id FROM kitchen_tickets WHERE order_id IS NOT NULL GROUP BY order_id HAVING COUNT(*) > 1 LIMIT 1'
+        );
+        if (dupCheck.length > 0) {
+          await db.query(
+            `DELETE kt1
+               FROM kitchen_tickets kt1
+              INNER JOIN kitchen_tickets kt2
+                 ON kt1.order_id = kt2.order_id
+                AND kt1.id < kt2.id`
+          );
+          console.log('🛠️  Deduplicated legacy kitchen_tickets rows before adding unique constraint');
+        }
+      } catch (dedupErr) {
+        console.warn('⚠️  kitchen_tickets dedup check warning:', dedupErr.message);
+      }
+
+      await ensureUniqueIndex('kitchen_tickets', 'uniq_kt_order_id', 'order_id');
+      await ensureUniqueIndex('kitchen_tickets', 'uniq_kt_delivery_order_id', 'delivery_order_id');
+      await ensureUniqueIndex('kitchen_tickets', 'uniq_kt_biz_client_uuid', 'business_id, client_order_uuid');
+      await ensureUniqueIndex('kitchen_tickets', 'uniq_kt_biz_ticket_uuid', 'business_id, client_ticket_uuid');
+      await ensureIndex(
+        'kitchen_tickets',
+        'idx_kt_biz_loc_status_created',
+        'business_id, location_id, kitchen_ticket_status, created_at'
+      );
+    }
+    if (await tableExists('cash_shifts')) {
+      await ensureUniqueIndex('cash_shifts', 'uniq_cs_biz_client_uuid', 'business_id, client_shift_uuid');
+    }
+    if (await tableExists('cash_float_transactions')) {
+      await ensureUniqueIndex('cash_float_transactions', 'uniq_cft_biz_client_uuid', 'business_id, client_tx_uuid');
+    }
+
+    if (await tableExists('settings')) {
+      const [bizLocRows] = await db.execute(
+        'SELECT DISTINCT business_id, location_id FROM settings WHERE business_id IS NOT NULL'
+      );
+      for (const row of bizLocRows) {
+        const bId = String(row.business_id || '').trim();
+        const lId = row.location_id != null ? Number(row.location_id) : 0;
+        if (!bId) continue;
+        await db.execute(
+          `INSERT IGNORE INTO settings (business_id, location_id, setting_key, setting_value, order_type)
+           VALUES (?, ?, 'kds_sync_window_minutes', '15', 0)`,
+          [bId, lId]
+        );
+        await db.execute(
+          `INSERT IGNORE INTO settings (business_id, location_id, setting_key, setting_value, order_type)
+           VALUES (?, ?, 'direct_close_ticket', 'true', 0)`,
+          [bId, lId]
+        );
+      }
+    }
+  } catch (error) {
+    console.error('⚠️  ensureOfflinePosIndexes failed:', error.message);
+  }
 }
 
 /**
@@ -4600,6 +4984,210 @@ async function ensureDefaultPaymentMethodsForLocation(businessId, locationId, ru
   }
 }
 
+/**
+ * Ensures all 4 Food Delivery tables (`delivery_partners`, `delivery_configurations`,
+ * `delivery_banners`, `delivery_orders`) and extends `orders` (`order_type` ENUM
+ * including `'Delivery'`, `delivery_order_id`, `delivery_partner_id`, `delivery_fee`,
+ * `delivery_address`) for idempotent promotion of Completed delivery orders.
+ */
+async function ensureDeliverySchema() {
+  try {
+    if (!(await tableExists('delivery_partners'))) {
+      await db.query(`
+        CREATE TABLE delivery_partners (
+          id          INT AUTO_INCREMENT PRIMARY KEY,
+          business_id VARCHAR(50) NOT NULL,
+          location_id INT NOT NULL,
+          name        VARCHAR(150) NOT NULL,
+          phone       VARCHAR(30) NOT NULL,
+          status      ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+          created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_dp_biz_loc_phone (business_id, location_id, phone),
+          KEY idx_dp_biz_loc_status (business_id, location_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+      `);
+      console.log('🛠️  Created table delivery_partners');
+    } else {
+      await ensureColumn('delivery_partners', 'business_id', 'VARCHAR(50) NOT NULL');
+      await ensureColumn('delivery_partners', 'location_id', 'INT NOT NULL');
+      await ensureColumn('delivery_partners', 'name', 'VARCHAR(150) NOT NULL');
+      await ensureColumn('delivery_partners', 'phone', 'VARCHAR(30) NOT NULL');
+      await ensureColumn('delivery_partners', 'status', "ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active'");
+      await ensureUniqueIndex('delivery_partners', 'uq_dp_biz_loc_phone', 'business_id, location_id, phone');
+      await ensureIndex('delivery_partners', 'idx_dp_biz_loc_status', 'business_id, location_id, status');
+    }
+
+    if (!(await tableExists('delivery_configurations'))) {
+      await db.query(`
+        CREATE TABLE delivery_configurations (
+          id             INT AUTO_INCREMENT PRIMARY KEY,
+          business_id    VARCHAR(50) NOT NULL,
+          location_id    INT NOT NULL,
+          logo_url       VARCHAR(500) NULL,
+          delivery_fee   DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          heading_1      VARCHAR(150) NULL DEFAULT 'Fresh Food,',
+          color_1        VARCHAR(20)  NULL DEFAULT '#111827',
+          heading_2      VARCHAR(150) NULL DEFAULT 'Delivered Fast',
+          color_2        VARCHAR(20)  NULL DEFAULT '#16a34a',
+          product_layout ENUM('layout_1', 'layout_2') NOT NULL DEFAULT 'layout_1',
+          is_active      TINYINT(1) NOT NULL DEFAULT 1,
+          created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_dc_biz_loc (business_id, location_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+      `);
+      console.log('🛠️  Created table delivery_configurations');
+    } else {
+      await ensureColumn('delivery_configurations', 'business_id', 'VARCHAR(50) NOT NULL');
+      await ensureColumn('delivery_configurations', 'location_id', 'INT NOT NULL');
+      await ensureColumn('delivery_configurations', 'logo_url', 'VARCHAR(500) NULL');
+      await ensureColumn('delivery_configurations', 'delivery_fee', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_configurations', 'heading_1', "VARCHAR(150) NULL DEFAULT 'Fresh Food,'");
+      await ensureColumn('delivery_configurations', 'color_1', "VARCHAR(20) NULL DEFAULT '#111827'");
+      await ensureColumn('delivery_configurations', 'heading_2', "VARCHAR(150) NULL DEFAULT 'Delivered Fast'");
+      await ensureColumn('delivery_configurations', 'color_2', "VARCHAR(20) NULL DEFAULT '#16a34a'");
+      await ensureColumn('delivery_configurations', 'product_layout', "ENUM('layout_1', 'layout_2') NOT NULL DEFAULT 'layout_1'");
+      await ensureColumn('delivery_configurations', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
+      await ensureUniqueIndex('delivery_configurations', 'uq_dc_biz_loc', 'business_id, location_id');
+    }
+
+    if (!(await tableExists('delivery_banners'))) {
+      await db.query(`
+        CREATE TABLE delivery_banners (
+          id            INT AUTO_INCREMENT PRIMARY KEY,
+          business_id   VARCHAR(50) NOT NULL,
+          location_id   INT NOT NULL,
+          image_url     VARCHAR(500) NOT NULL,
+          title         VARCHAR(150) NULL DEFAULT '',
+          display_order INT NOT NULL DEFAULT 0,
+          is_active     TINYINT(1) NOT NULL DEFAULT 1,
+          created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          KEY idx_db_biz_loc_active (business_id, location_id, is_active, display_order)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+      `);
+      console.log('🛠️  Created table delivery_banners');
+    } else {
+      await ensureColumn('delivery_banners', 'business_id', 'VARCHAR(50) NOT NULL');
+      await ensureColumn('delivery_banners', 'location_id', 'INT NOT NULL');
+      await ensureColumn('delivery_banners', 'image_url', 'VARCHAR(500) NOT NULL');
+      await ensureColumn('delivery_banners', 'title', "VARCHAR(150) NULL DEFAULT ''");
+      await ensureColumn('delivery_banners', 'display_order', 'INT NOT NULL DEFAULT 0');
+      await ensureColumn('delivery_banners', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
+      await ensureIndex('delivery_banners', 'idx_db_biz_loc_active', 'business_id, location_id, is_active, display_order');
+    }
+
+    if (!(await tableExists('delivery_orders'))) {
+      await db.query(`
+        CREATE TABLE delivery_orders (
+          id                  INT AUTO_INCREMENT PRIMARY KEY,
+          order_number        VARCHAR(50) NOT NULL,
+          business_id         VARCHAR(50) NOT NULL,
+          location_id         INT NOT NULL,
+          customer_id         INT NOT NULL,
+          delivery_partner_id INT NULL,
+          main_order_id       INT NULL,
+          order_items         JSON NOT NULL,
+          subtotal            DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          delivery_fee        DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          tax_group_id        INT NULL,
+          tax_group_name      VARCHAR(100) NULL,
+          tax_percentage      DECIMAL(5, 2) NOT NULL DEFAULT 0.00,
+          tax_amount          DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          tax_breakdown       JSON NULL,
+          discount_amount     DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          round_off_amount    DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          grand_total         DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+          delivery_address    TEXT NOT NULL,
+          notes               TEXT NULL,
+          payment_method      VARCHAR(100) NOT NULL DEFAULT 'Cash',
+          payment_status      ENUM('Pending', 'Paid', 'Failed', 'Refunded') NOT NULL DEFAULT 'Pending',
+          delivery_status     ENUM('Pending', 'Accepted', 'Started', 'OutForDelivery', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Pending',
+          is_scheduled        TINYINT(1) NOT NULL DEFAULT 0,
+          scheduled_at        DATETIME NULL,
+          accepted_at         DATETIME NULL,
+          started_at          DATETIME NULL,
+          out_for_delivery_at DATETIME NULL,
+          completed_at        DATETIME NULL,
+          cancelled_at        DATETIME NULL,
+          created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_do_order_number_biz (business_id, order_number),
+          UNIQUE KEY uq_do_main_order (main_order_id),
+          KEY idx_do_biz_loc_status (business_id, location_id, delivery_status, is_scheduled, created_at),
+          KEY idx_do_customer (customer_id, business_id, created_at),
+          KEY idx_do_partner (delivery_partner_id, delivery_status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+      `);
+      console.log('🛠️  Created table delivery_orders');
+    } else {
+      await ensureColumn('delivery_orders', 'order_number', 'VARCHAR(50) NOT NULL');
+      await ensureColumn('delivery_orders', 'business_id', 'VARCHAR(50) NOT NULL');
+      await ensureColumn('delivery_orders', 'location_id', 'INT NOT NULL');
+      await ensureColumn('delivery_orders', 'customer_id', 'INT NOT NULL');
+      await ensureColumn('delivery_orders', 'delivery_partner_id', 'INT NULL');
+      await ensureColumn('delivery_orders', 'main_order_id', 'INT NULL');
+      await ensureColumn('delivery_orders', 'order_items', 'JSON NOT NULL');
+      await ensureColumn('delivery_orders', 'subtotal', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'delivery_fee', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'tax_group_id', 'INT NULL');
+      await ensureColumn('delivery_orders', 'tax_group_name', 'VARCHAR(100) NULL');
+      await ensureColumn('delivery_orders', 'tax_percentage', 'DECIMAL(5, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'tax_amount', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'tax_breakdown', 'JSON NULL');
+      await ensureColumn('delivery_orders', 'discount_amount', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'round_off_amount', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'grand_total', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn('delivery_orders', 'delivery_address', 'TEXT NOT NULL');
+      await ensureColumn('delivery_orders', 'notes', 'TEXT NULL');
+      await ensureColumn('delivery_orders', 'payment_method', "VARCHAR(100) NOT NULL DEFAULT 'Cash'");
+      await ensureColumn('delivery_orders', 'payment_status', "ENUM('Pending', 'Paid', 'Failed', 'Refunded') NOT NULL DEFAULT 'Pending'");
+      await ensureColumn('delivery_orders', 'delivery_status', "ENUM('Pending', 'Accepted', 'Started', 'OutForDelivery', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Pending'");
+      await ensureColumn('delivery_orders', 'is_scheduled', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('delivery_orders', 'scheduled_at', 'DATETIME NULL');
+      await ensureColumn('delivery_orders', 'accepted_at', 'DATETIME NULL');
+      await ensureColumn('delivery_orders', 'started_at', 'DATETIME NULL');
+      await ensureColumn('delivery_orders', 'out_for_delivery_at', 'DATETIME NULL');
+      await ensureColumn('delivery_orders', 'completed_at', 'DATETIME NULL');
+      await ensureColumn('delivery_orders', 'cancelled_at', 'DATETIME NULL');
+      await ensureUniqueIndex('delivery_orders', 'uq_do_order_number_biz', 'business_id, order_number');
+      await ensureUniqueIndex('delivery_orders', 'uq_do_main_order', 'main_order_id');
+      await ensureIndex('delivery_orders', 'idx_do_biz_loc_status', 'business_id, location_id, delivery_status, is_scheduled, created_at');
+      await ensureIndex('delivery_orders', 'idx_do_customer', 'customer_id, business_id, created_at');
+      await ensureIndex('delivery_orders', 'idx_do_partner', 'delivery_partner_id, delivery_status');
+    }
+
+    // Extend `orders` (and `transactions`) with Delivery columns & 'Delivery' order_type
+    for (const ordTbl of ['orders', 'transactions']) {
+      if (!(await tableExists(ordTbl))) continue;
+      const [otCols] = await db.execute(
+        `SELECT COLUMN_TYPE
+           FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = ?
+            AND COLUMN_NAME = 'order_type'`,
+        [ordTbl]
+      );
+      if (otCols.length > 0 && !String(otCols[0].COLUMN_TYPE || '').includes("'Delivery'")) {
+        await db.query(
+          `ALTER TABLE \`${ordTbl}\` MODIFY COLUMN order_type ENUM('QuickSale', 'DineIn', 'Delivery') NOT NULL DEFAULT 'QuickSale'`
+        );
+        console.log(`🛠️  Extended ${ordTbl}.order_type ENUM with 'Delivery'`);
+      }
+      await ensureColumn(ordTbl, 'delivery_order_id', 'INT NULL');
+      await ensureColumn(ordTbl, 'delivery_partner_id', 'INT NULL');
+      await ensureColumn(ordTbl, 'delivery_fee', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
+      await ensureColumn(ordTbl, 'delivery_address', 'TEXT NULL');
+      if (ordTbl === 'orders') {
+        await ensureUniqueIndex('orders', 'uq_orders_delivery_order_id', 'delivery_order_id');
+      }
+    }
+  } catch (error) {
+    console.error('⚠️  ensureDeliverySchema failed:', error.message);
+  }
+}
+
 module.exports = {
   ensureColumn,
   ensureIndex,
@@ -4631,12 +5219,17 @@ module.exports = {
   ensureDynamicQrSchema,
   ensureQrOrderTypeSchema,
   ensureMultiTaxSchema,
+  ensureProductWiseTaxSchema,
+  ensureProductVariationsSchema,
   ensureCustomerPointsSchema,
   ensureProductServingScheduleSchema,
   ensureTransactionsSchema,
   ensureModifierSetsSchema,
   ensureSalesCommissionSchema,
   ensureLocationSchema,
+  ensureDeliverySchema,
+  ensureOfflinePosSchema,
+  ensureOfflinePosIndexes,
   seedDefaultSettingsForLocation,
   ensureDefaultPaymentMethodsForLocation,
 };

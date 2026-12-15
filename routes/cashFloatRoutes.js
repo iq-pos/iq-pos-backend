@@ -8,6 +8,7 @@ const {
   openShift,
   addTransaction,
   closeShift,
+  syncCashFloatBatch,
   getShiftsHistory,
   getShiftDetails,
   getShiftSummary,
@@ -32,6 +33,7 @@ router.get('/uncompleted-orders', getUncompletedOrders);
 router.post('/open', openShift);
 router.post('/transaction', addTransaction);
 router.post('/close', closeShift);
+router.post('/sync-batch', syncCashFloatBatch);
 
 // History, single shift details, thermal slip summary, daily consolidated & terminal report
 router.get('/shifts', getShiftsHistory);

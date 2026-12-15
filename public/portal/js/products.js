@@ -38,6 +38,10 @@
 
   var products = [];   // current page of products
   var categories = [];
+  var productTaxAllowed = false;
+  var productTaxLocationEnabled = false;
+  var availableTaxes = [];
+  var availableTaxGroups = [];
 
   var host = document.getElementById('table-host');
   var paginationHost = document.getElementById('pagination-host');
@@ -196,6 +200,214 @@
     target.serving_days = Form.normalizeDaysList(picked).join(',');
   }
 
+  function formatPctTrim(val) {
+    var n = Number(val);
+    if (!isFinite(n)) return '0';
+    return String(parseFloat(n.toFixed(4)));
+  }
+
+  function findTaxById(id) {
+    var numId = Number(id);
+    if (!(numId > 0)) return null;
+    for (var i = 0; i < availableTaxes.length; i++) {
+      if (Number(availableTaxes[i].id) === numId) return availableTaxes[i];
+    }
+    return null;
+  }
+
+  function findTaxGroupById(id) {
+    var numId = Number(id);
+    if (!(numId > 0)) return null;
+    for (var i = 0; i < availableTaxGroups.length; i++) {
+      if (Number(availableTaxGroups[i].id) === numId) return availableTaxGroups[i];
+    }
+    return null;
+  }
+
+  function loadProductTaxMeta(locationId) {
+    var opts = locationId ? { locationId: locationId } : undefined;
+    return Api.get('/api/taxes', opts)
+      .then(function (res) {
+        if (!res) return;
+        productTaxAllowed = Boolean(res.product_based_tax_allowed);
+        productTaxLocationEnabled = Boolean(res.product_based_tax_enabled);
+        availableTaxes = Array.isArray(res.taxes) ? res.taxes : [];
+        availableTaxGroups = Array.isArray(res.tax_groups) ? res.tax_groups : [];
+      })
+      .catch(function () {});
+  }
+
+  function productTaxBadgeHtml(p) {
+    var enabled =
+      p.product_tax_enabled === true ||
+      p.product_tax_enabled === 1 ||
+      p.product_tax_enabled === '1' ||
+      p.product_tax_enabled === 'true';
+    if (!enabled) return '';
+    var pct = p.product_tax_percentage !== null && p.product_tax_percentage !== undefined
+      ? Number(p.product_tax_percentage)
+      : 0;
+    var pctStr = isFinite(pct) ? formatPctTrim(pct) + '%' : '0%';
+    var label = '';
+    if (p.product_tax_type === 'tax' && p.product_tax_id) {
+      var tx = findTaxById(p.product_tax_id);
+      label = (p.product_tax_name || (tx ? tx.name : 'Tax')) + ' (' + pctStr + ')';
+    } else if (p.product_tax_type === 'tax_group' && p.product_tax_group_id) {
+      var grp = findTaxGroupById(p.product_tax_group_id);
+      label = (p.product_tax_name || (grp ? grp.name : 'Tax Group')) + ' (' + pctStr + ')';
+    } else if (isFinite(pct) && pct === 0) {
+      label = (p.product_tax_name ? p.product_tax_name + ' ' : '') + '(0% Exempt)';
+    } else {
+      label = (p.product_tax_name ? p.product_tax_name + ' ' : '') + '(' + pctStr + ')';
+    }
+    var mutedStyle = productTaxLocationEnabled
+      ? 'background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc;'
+      : 'background:#f3f4f6;color:#6b7280;border:1px solid #e5e7eb;';
+    var titleAttr = productTaxLocationEnabled
+      ? 'Product-Based Tax Active'
+      : 'Product-Based Tax configured (Enable toggle in Business Settings to apply)';
+    return ' <span class="badge" style="' + mutedStyle + '" title="' + escapeHtml(titleAttr) + '">Tax: ' + escapeHtml(label) + '</span>';
+  }
+
+  function taxOptionHtml(selectedId) {
+    var html = '<option value="">Select Tax Rate…</option>';
+    availableTaxes.forEach(function (t) {
+      var isActive = t.status !== 'Inactive';
+      var isSelected = String(selectedId || '') === String(t.id);
+      if (!isActive && !isSelected) return;
+      html += '<option value="' + t.id + '"' + (isSelected ? ' selected' : '') + '>' +
+        escapeHtml((t.name || 'Tax') + ' (' + formatPctTrim(t.percentage) + '%)') +
+        (!isActive ? ' [Inactive]' : '') +
+      '</option>';
+    });
+    return html;
+  }
+
+  function taxGroupOptionHtml(selectedId) {
+    var html = '<option value="">Select Tax Group…</option>';
+    availableTaxGroups.forEach(function (g) {
+      var isActive = g.status !== 'Inactive';
+      var isSelected = String(selectedId || '') === String(g.id);
+      if (!isActive && !isSelected) return;
+      var pct = g.total_percentage != null ? g.total_percentage : g.percentage;
+      html += '<option value="' + g.id + '"' + (isSelected ? ' selected' : '') + '>' +
+        escapeHtml((g.name || 'Tax Group') + ' (' + formatPctTrim(pct) + '%)') +
+        (!isActive ? ' [Inactive]' : '') +
+      '</option>';
+    });
+    return html;
+  }
+
+  function productTaxSectionHtml(targetDraft, compact) {
+    if (!productTaxAllowed) return '';
+    var enabled =
+      targetDraft.product_tax_enabled === true ||
+      targetDraft.product_tax_enabled === 'true' ||
+      targetDraft.product_tax_enabled === 1 ||
+      targetDraft.product_tax_enabled === '1';
+    var taxType = targetDraft.product_tax_type || 'custom';
+    if (taxType !== 'tax' && taxType !== 'tax_group') taxType = 'custom';
+
+    var bodyHtml = '';
+    if (enabled) {
+      var detailHtml = '';
+      if (taxType === 'tax') {
+        detailHtml =
+          '<div class="field"><label>Select Existing Tax *</label>' +
+            '<select data-field="product_tax_id">' + taxOptionHtml(targetDraft.product_tax_id) + '</select>' +
+          '</div>';
+      } else if (taxType === 'tax_group') {
+        detailHtml =
+          '<div class="field"><label>Select Existing Tax Group *</label>' +
+            '<select data-field="product_tax_group_id">' + taxGroupOptionHtml(targetDraft.product_tax_group_id) + '</select>' +
+          '</div>';
+      } else {
+        detailHtml =
+          '<div class="field"><label>Custom Tax Name (Optional)</label>' +
+            '<input type="text" maxlength="100" data-field="product_tax_name" placeholder="e.g. Beverage GST or Exempt" value="' +
+              escapeHtml(targetDraft.product_tax_name || '') + '" />' +
+          '</div>' +
+          '<div class="field"><label>Tax Percentage (0–100) *</label>' +
+            '<input type="number" step="0.01" min="0" max="100" data-field="product_tax_percentage" placeholder="0 = Exempt" value="' +
+              escapeHtml(targetDraft.product_tax_percentage === null || targetDraft.product_tax_percentage === undefined ? '' : targetDraft.product_tax_percentage) + '" />' +
+          '</div>';
+      }
+
+      bodyHtml =
+        '<div class="schedule-grid" style="margin-top:8px;">' +
+          '<div class="field"><label>Tax Configuration Type</label>' +
+            '<select data-field="product_tax_type">' +
+              '<option value="custom"' + (taxType === 'custom' ? ' selected' : '') + '>Custom Percentage</option>' +
+              '<option value="tax"' + (taxType === 'tax' ? ' selected' : '') + '>Existing Individual Tax</option>' +
+              '<option value="tax_group"' + (taxType === 'tax_group' ? ' selected' : '') + '>Existing Tax Group</option>' +
+            '</select>' +
+          '</div>' +
+          detailHtml +
+        '</div>';
+    }
+
+    var statusNote = !productTaxLocationEnabled
+      ? '<div style="font-size:11.5px;color:#b45309;margin-top:4px;">Location Product-Based Tax switch is currently OFF in Business Settings (global Tax Group / Overall Tax applies until enabled).</div>'
+      : '';
+
+    return (
+      '<div class="schedule-panel' + (compact ? ' compact' : '') + '" data-role="product-tax-panel">' +
+        '<div class="schedule-head">' +
+          '<div>' +
+            '<div class="schedule-title">Product-Based Tax (Optional)</div>' +
+            (!compact ? '<div class="schedule-sub">Overrides global Tax Group / Overall Tax only for this product when enabled. Disabled uses global tax.</div>' : '') +
+            statusNote +
+          '</div>' +
+          '<select data-field="product_tax_enabled" style="width:auto;min-width:140px;">' +
+            '<option value="false"' + (!enabled ? ' selected' : '') + '>Disabled</option>' +
+            '<option value="true"' + (enabled ? ' selected' : '') + '>Enabled</option>' +
+          '</select>' +
+        '</div>' +
+        bodyHtml +
+      '</div>'
+    );
+  }
+
+  function handleProductTaxChange(target, targetDraft, scopeContainer, compact) {
+    var key = target.getAttribute('data-field');
+    if (!key || key.indexOf('product_tax_') !== 0) return false;
+    if (key === 'product_tax_enabled') {
+      targetDraft.product_tax_enabled = target.value === 'true' ? 'true' : 'false';
+      if (targetDraft.product_tax_enabled === 'true' && !targetDraft.product_tax_type) {
+        targetDraft.product_tax_type = 'custom';
+      }
+    } else if (key === 'product_tax_type') {
+      targetDraft.product_tax_type = target.value;
+      targetDraft.product_tax_id = '';
+      targetDraft.product_tax_group_id = '';
+    } else if (key === 'product_tax_id') {
+      targetDraft.product_tax_id = target.value;
+      var tx = findTaxById(target.value);
+      if (tx) {
+        targetDraft.product_tax_name = tx.name || '';
+        targetDraft.product_tax_percentage = tx.percentage != null ? String(tx.percentage) : '';
+      }
+      return true;
+    } else if (key === 'product_tax_group_id') {
+      targetDraft.product_tax_group_id = target.value;
+      var grp = findTaxGroupById(target.value);
+      if (grp) {
+        targetDraft.product_tax_name = grp.name || '';
+        var gp = grp.total_percentage != null ? grp.total_percentage : grp.percentage;
+        targetDraft.product_tax_percentage = gp != null ? String(gp) : '';
+      }
+      return true;
+    } else {
+      return false;
+    }
+
+    var panel = scopeContainer ? scopeContainer.querySelector('[data-role="product-tax-panel"]') : null;
+    if (panel) {
+      panel.outerHTML = productTaxSectionHtml(targetDraft, compact);
+    }
+    return true;
+  }
+
   function renderFields(container, draft) {
     var html = '';
     for (var i = 0; i < Form.FIELDS.length; i += 2) {
@@ -204,6 +416,7 @@
       html += '<div class="field-row">' + fieldBlock(a, draft) +
         (b ? fieldBlock(b, draft) : '') + '</div>';
     }
+    html += productTaxSectionHtml(draft, false);
     html += servingScheduleHtml(draft, false);
     container.innerHTML = html;
     injectCategoryOptions(container, draft);
@@ -465,6 +678,11 @@
         var labelBadge = isLabelOn
           ? ' <span class="badge badge-primary" title="USB Label Printing Enabled">Label ON</span>'
           : '';
+        var prodTaxBadge = productTaxBadgeHtml(p);
+        var varCount = Array.isArray(p.variations) ? p.variations.length : 0;
+        var varBadge = (p.has_variations || varCount > 0)
+          ? ' <span class="badge var-badge-purple" style="margin-left:2px;">' + (varCount || 'Var') + ' Variations</span>'
+          : '';
         return '<tr class="' + rowClass + '" style="' + rowStyle + '">' +
           '<td>' +
             '<div style="display:flex;align-items:center;gap:10px;">' +
@@ -476,7 +694,7 @@
               '</div>' +
             '</div>' +
           '</td>' +
-          '<td>' + typeBadge(p.product_type || 'normal') + labelBadge + '</td>' +
+          '<td>' + typeBadge(p.product_type || 'normal') + varBadge + labelBadge + prodTaxBadge + '</td>' +
           '<td>' + escapeHtml(p.category_name || categoryName(p.category_id)) + '</td>' +
           '<td>' + Number(p.price || 0).toFixed(2) + '</td>' +
           '<td>' + stockBadge + '</td>' +
@@ -596,8 +814,9 @@
     var url = '/api/category-products?category_id=' + catParam + '&page=' + productsState.page + '&limit=' + productsState.limit;
     if (productsState.search) url += '&search=' + encodeURIComponent(productsState.search);
 
-    return Api.get(url)
-      .then(function (result) {
+    return Promise.all([Api.get(url), loadProductTaxMeta(null)])
+      .then(function (pair) {
+        var result = pair[0];
         categories = result.categories || [];
         products = result.products || [];
         var pagination = result.pagination || {};
@@ -644,12 +863,25 @@
   var modalAlert = document.getElementById('modal-alert');
   var fieldsHost = document.getElementById('product-fields');
   var extrasHost = document.getElementById('type-extras');
+  var variationHost = document.getElementById('product-variation-section');
+  var variationBuilderInstance = null;
   var typePicker = document.getElementById('type-picker');
 
   function masterFieldsSnapshot(payload) {
     payload = payload || {};
     var comboIds = Array.isArray(payload.combo_item_ids)
       ? payload.combo_item_ids.map(Number).filter(function (n) { return !isNaN(n); }).sort(function (a, b) { return a - b; })
+      : [];
+    var varSig = payload.has_variations
+      ? (payload.variations || []).map(function (v) {
+          return {
+            id: v.id || null,
+            k: v.variation_key || '',
+            sku: v.sku || '',
+            barcode: v.barcode || null,
+            is_default: Boolean(v.is_default),
+          };
+        })
       : [];
     return JSON.stringify({
       name: payload.name || '',
@@ -661,6 +893,9 @@
       image_url: payload.image_url || null,
       product_type: payload.product_type === 'combo' ? 'combo' : 'normal',
       combo_item_ids: comboIds,
+      has_variations: Boolean(payload.has_variations),
+      variation_attributes: payload.variation_attributes || [],
+      varSig: varSig,
     });
   }
 
@@ -723,15 +958,44 @@
     }
   }
 
+  function syncVariationBuilderMount() {
+    if (!variationHost || !Portal.VariationBuilder) return;
+    if (draft.product_type === 'combo') {
+      variationHost.style.display = 'none';
+      variationHost.innerHTML = '';
+      variationBuilderInstance = null;
+      return;
+    }
+    variationHost.style.display = '';
+    if (!variationBuilderInstance) {
+      variationBuilderInstance = Portal.VariationBuilder.mount(variationHost, {
+        productId: editingId,
+        state: draft._variationState,
+        getDefaults: function () {
+          return {
+            price: draft.price || 0,
+            track_stock: draft.track_stock === 'true' || draft.track_stock === true,
+            stock: draft.stock || 0,
+          };
+        },
+        onChange: function (nextState) {
+          draft._variationState = nextState;
+        },
+      });
+    }
+  }
+
   function redrawModal() {
     typePicker.innerHTML = typePickerHtml(draft.product_type);
     renderFields(fieldsHost, draft);
     renderTypeExtras(extrasHost, draft);
+    syncVariationBuilderMount();
   }
 
   function openProductFormForLocation(product, locationObj, preselectedAddLocIds) {
     editingId = product ? product.id : null;
     editingProductLoc = locationObj || null;
+    variationBuilderInstance = null;
     addingProductLocIds = (!product && !locationObj && Array.isArray(preselectedAddLocIds) && preselectedAddLocIds.length > 0)
       ? preselectedAddLocIds.slice()
       : null;
@@ -739,7 +1003,10 @@
       ? Portal.getEffectiveValuesForLocation(product, locationObj.id)
       : product;
 
-    draft = eff ? Form.fromApi(eff) : Form.emptyProduct('normal');
+    draft = eff ? Form.fromApi(eff, locationObj ? locationObj.id : null) : Form.emptyProduct('normal');
+    if (Portal.VariationBuilder && product) {
+      draft._variationState = Portal.VariationBuilder.stateFromApi(product, locationObj ? locationObj.id : null);
+    }
 
     if (product && product.combo_items) {
       draft._combo_items = product.combo_items.map(function (ci) {
@@ -780,6 +1047,13 @@
       });
     }
     Portal.openModal('product-modal');
+    if (locationObj && locationObj.id) {
+      loadProductTaxMeta(locationObj.id).then(function () {
+        if (editingProductLoc && Number(editingProductLoc.id) === Number(locationObj.id)) {
+          redrawModal();
+        }
+      });
+    }
   }
 
   function buildProductLocationCardHtml(locObj, vals) {
@@ -796,6 +1070,45 @@
         '</label>'
       );
     }).join('');
+
+    var prodTaxHtml = '';
+    if (productTaxAllowed) {
+      var pTaxEn = vals.product_tax_enabled === true || vals.product_tax_enabled === 'true' || vals.product_tax_enabled === 1 || vals.product_tax_enabled === '1';
+      var pTaxType = vals.product_tax_type || (vals.product_tax_group_id ? 'tax_group' : (vals.product_tax_id ? 'tax' : 'custom'));
+      if (pTaxType !== 'tax' && pTaxType !== 'tax_group') pTaxType = 'custom';
+      prodTaxHtml =
+        '<div class="field full-span" style="border-top:1px dashed var(--border-soft,#e5e7eb);padding-top:10px;margin-top:4px;">' +
+          '<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+            '<span>Product-Based Tax Override</span>' +
+            '<select data-prod-field="product_tax_enabled" style="width:auto;min-width:120px;">' +
+              '<option value="false"' + (!pTaxEn ? ' selected' : '') + '>Disabled</option>' +
+              '<option value="true"' + (pTaxEn ? ' selected' : '') + '>Enabled</option>' +
+            '</select>' +
+          '</label>' +
+          '<div data-prod-tax-box style="margin-top:8px;' + (pTaxEn ? 'display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;' : 'display:none;') + '">' +
+            '<div><label>Tax Type</label>' +
+              '<select data-prod-field="product_tax_type">' +
+                '<option value="custom"' + (pTaxType === 'custom' ? ' selected' : '') + '>Custom Percentage</option>' +
+                '<option value="tax"' + (pTaxType === 'tax' ? ' selected' : '') + '>Existing Tax</option>' +
+                '<option value="tax_group"' + (pTaxType === 'tax_group' ? ' selected' : '') + '>Existing Tax Group</option>' +
+              '</select>' +
+            '</div>' +
+            '<div data-prod-tax-sub="tax" style="' + (pTaxType === 'tax' ? '' : 'display:none;') + '"><label>Tax Rate *</label>' +
+              '<select data-prod-field="product_tax_id">' + taxOptionHtml(vals.product_tax_id) + '</select>' +
+            '</div>' +
+            '<div data-prod-tax-sub="tax_group" style="' + (pTaxType === 'tax_group' ? '' : 'display:none;') + '"><label>Tax Group *</label>' +
+              '<select data-prod-field="product_tax_group_id">' + taxGroupOptionHtml(vals.product_tax_group_id) + '</select>' +
+            '</div>' +
+            '<div data-prod-tax-sub="custom" style="' + (pTaxType === 'custom' ? '' : 'display:none;') + '"><label>Tax Name</label>' +
+              '<input type="text" maxlength="100" data-prod-field="product_tax_name" placeholder="Optional" value="' + escapeHtml(vals.product_tax_name || '') + '" />' +
+            '</div>' +
+            '<div data-prod-tax-sub="custom" style="' + (pTaxType === 'custom' ? '' : 'display:none;') + '"><label>Percentage (0–100) *</label>' +
+              '<input type="number" step="0.01" min="0" max="100" data-prod-field="product_tax_percentage" placeholder="0 = Exempt" value="' +
+                escapeHtml(vals.product_tax_percentage != null ? vals.product_tax_percentage : '') + '" />' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
 
     return (
       '<div class="field">' +
@@ -851,7 +1164,8 @@
       '<div class="field full-span">' +
         '<label>Serving Days (Optional)</label>' +
         '<div style="display:flex;flex-wrap:wrap;gap:6px;">' + daysHtml + '</div>' +
-      '</div>'
+      '</div>' +
+      prodTaxHtml
     );
   }
 
@@ -901,6 +1215,20 @@
             if (chip) chip.classList.toggle('checked', e.target.checked);
           });
         }
+        var ptEnabledSel = cardEl.querySelector('[data-prod-field="product_tax_enabled"]');
+        var ptTypeSel = cardEl.querySelector('[data-prod-field="product_tax_type"]');
+        var ptBox = cardEl.querySelector('[data-prod-tax-box]');
+        function syncCardProductTaxUi() {
+          if (!ptBox) return;
+          var isOn = ptEnabledSel && ptEnabledSel.value === 'true';
+          ptBox.style.display = isOn ? 'grid' : 'none';
+          var curType = ptTypeSel ? ptTypeSel.value : 'custom';
+          cardEl.querySelectorAll('[data-prod-tax-sub]').forEach(function (el) {
+            el.style.display = el.getAttribute('data-prod-tax-sub') === curType ? '' : 'none';
+          });
+        }
+        if (ptEnabledSel) ptEnabledSel.addEventListener('change', syncCardProductTaxUi);
+        if (ptTypeSel) ptTypeSel.addEventListener('change', syncCardProductTaxUi);
       },
       readLocationFields: function (cardEl) {
         var readVal = function (key) {
@@ -913,7 +1241,7 @@
         var days = [];
         var dayCbs = cardEl.querySelectorAll('.prod-card-day-cb:checked');
         for (var i = 0; i < dayCbs.length; i++) days.push(dayCbs[i].value);
-        return {
+        var locVals = {
           price: Number(readVal('price')),
           track_stock: tracked,
           stock: tracked ? (parseInt(readVal('stock'), 10) || 0) : 0,
@@ -926,11 +1254,46 @@
           serving_days: days.length > 0 ? days.join(',') : null,
           serving_sequence: seqRaw === '' ? null : parseInt(seqRaw, 10),
         };
+        if (productTaxAllowed) {
+          var ptEn = readVal('product_tax_enabled') === 'true';
+          if (ptEn) {
+            var ptType = readVal('product_tax_type') || 'custom';
+            locVals.product_tax_enabled = true;
+            locVals.product_tax_type = ptType;
+            locVals.product_tax_id = ptType === 'tax' && readVal('product_tax_id') ? parseInt(readVal('product_tax_id'), 10) : null;
+            locVals.product_tax_group_id = ptType === 'tax_group' && readVal('product_tax_group_id') ? parseInt(readVal('product_tax_group_id'), 10) : null;
+            locVals.product_tax_name = String(readVal('product_tax_name') || '').trim() || null;
+            var ptPctRaw = String(readVal('product_tax_percentage') || '').trim();
+            locVals.product_tax_percentage = ptPctRaw === '' ? '' : Number(ptPctRaw);
+          } else {
+            locVals.product_tax_enabled = false;
+            locVals.product_tax_type = null;
+            locVals.product_tax_id = null;
+            locVals.product_tax_group_id = null;
+            locVals.product_tax_name = null;
+            locVals.product_tax_percentage = null;
+          }
+        }
+        return locVals;
       },
       validateCustomValues: function (vals, loc) {
         if (!isFinite(vals.price) || vals.price < 0) return loc.name + ': Valid non-negative price is required.';
         if (vals.track_stock && (!Number.isInteger(Number(vals.stock)) || Number(vals.stock) < 0)) {
           return loc.name + ': Stock quantity must be 0 or greater.';
+        }
+        if (productTaxAllowed && vals.product_tax_enabled) {
+          if (vals.product_tax_type === 'tax' && !(Number(vals.product_tax_id) > 0)) {
+            return loc.name + ': Select an existing tax rate.';
+          }
+          if (vals.product_tax_type === 'tax_group' && !(Number(vals.product_tax_group_id) > 0)) {
+            return loc.name + ': Select a tax group.';
+          }
+          if (vals.product_tax_type === 'custom') {
+            var ptPct = vals.product_tax_percentage === '' || vals.product_tax_percentage == null ? NaN : Number(vals.product_tax_percentage);
+            if (!isFinite(ptPct) || ptPct < 0 || ptPct > 100) {
+              return loc.name + ': Product tax percentage must be between 0 and 100.';
+            }
+          }
         }
         return null;
       },
@@ -961,6 +1324,8 @@
     editingId = null;
     editingProductLoc = null;
     addingProductLocIds = null;
+    variationBuilderInstance = null;
+    if (variationHost) variationHost.innerHTML = '';
   }
 
   typePicker.addEventListener('click', function (event) {
@@ -982,6 +1347,9 @@
     }
     if (event.target.hasAttribute('data-schedule-day')) {
       applyScheduleDayToggle(fieldsHost, draft);
+      return;
+    }
+    if (handleProductTaxChange(event.target, draft, fieldsHost, false)) {
       return;
     }
     applyChange(event.target, draft);
@@ -1068,7 +1436,7 @@
     event.preventDefault();
     clearModalAlert();
 
-    var errors = Form.validate(draft);
+    var errors = Form.validate(draft, { productBasedTaxAllowed: productTaxAllowed });
     if (errors.length > 0) {
       showModalAlert(errors.map(escapeHtml).join('<br />'));
       return;
@@ -1086,10 +1454,10 @@
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
 
-    var body = Form.toPayload(draft);
+    var body = Form.toPayload(draft, { includeProductTax: productTaxAllowed });
     var reqOpts;
     if (editingId && editingProductLoc) {
-      var fullPayload = Form.toPayload(draft);
+      var fullPayload = Form.toPayload(draft, { includeProductTax: productTaxAllowed });
       if (masterFieldsSnapshot(fullPayload) !== initialMasterJson) {
         fullPayload.edit_scope = 'location';
         fullPayload.location_id = editingProductLoc.id;
@@ -1111,6 +1479,29 @@
           serving_days: fullPayload.serving_days,
           serving_sequence: fullPayload.serving_sequence,
         };
+        if (productTaxAllowed) {
+          body.product_tax_enabled = fullPayload.product_tax_enabled;
+          body.product_tax_type = fullPayload.product_tax_type;
+          body.product_tax_id = fullPayload.product_tax_id;
+          body.product_tax_group_id = fullPayload.product_tax_group_id;
+          body.product_tax_name = fullPayload.product_tax_name;
+          body.product_tax_percentage = fullPayload.product_tax_percentage;
+        }
+        if (fullPayload.has_variations && Array.isArray(fullPayload.variations)) {
+          body.variation_locations = fullPayload.variations
+            .filter(function (v) { return v.id && Number(v.id) > 0; })
+            .map(function (v) {
+              return {
+                variation_id: Number(v.id),
+                price: v.price,
+                track_stock: v.track_stock ? 1 : 0,
+                stock: v.stock,
+                stock_status: v.stock_status,
+                status: v.status,
+                is_default: Boolean(v.is_default),
+              };
+            });
+        }
       }
       reqOpts = { locationId: editingProductLoc.id };
     } else if (addingProductLocIds && addingProductLocIds.length > 0) {
@@ -1243,6 +1634,7 @@
           '</div>' +
         '</div>' +
         '<div class="bulk-grid">' + cells + '</div>' +
+        productTaxSectionHtml(row, true) +
         servingScheduleHtml(row, true) +
         (extras ? '<div class="bulk-extras">' + extras + '</div>' : '') +
         '<div class="bulk-row-status" data-role="row-status"></div>' +
@@ -1364,6 +1756,10 @@
       return;
     }
 
+    if (handleProductTaxChange(event.target, row, found.node, true)) {
+      return;
+    }
+
     if (!event.target.hasAttribute('data-mod')) applyChange(event.target, row);
 
     if (event.target.getAttribute('data-field') === 'track_stock') {
@@ -1446,7 +1842,7 @@
   function validateAll() {
     var problems = [];
     bulkRows.forEach(function (row, index) {
-      var errors = Form.validate(row);
+      var errors = Form.validate(row, { productBasedTaxAllowed: productTaxAllowed });
       if (errors.length > 0) {
         problems.push({ index: index, errors: errors });
         markRow(index, 'bad', errors.join(' '));
@@ -1502,7 +1898,7 @@
      * One product, through the same endpoint the single form posts to.
      */
     function send(row, index) {
-      var payload = Form.toPayload(row);
+      var payload = Form.toPayload(row, { includeProductTax: productTaxAllowed });
       if (bulkLocIds && bulkLocIds.length > 0) {
         payload.location_ids = bulkLocIds;
       }

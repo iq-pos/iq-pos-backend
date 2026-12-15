@@ -9,6 +9,11 @@ const {
   saveBusinessQrOrderType,
 } = require('../utils/qrOrderTypeHelper');
 const {
+  GUEST_LOGIN_ENABLED_KEY,
+  parseBooleanSetting,
+  getSettingValue,
+} = require('../utils/customerSettingsHelper');
+const {
   extractRawLocationId,
   buildJunctionLocationFilterSql,
   resolveWriteLocationIds,
@@ -283,6 +288,10 @@ async function fetchHeadlineConfig(businessId = null, locationId = null) {
     }
   }
 
+  const rawGuestLogin = businessId
+    ? await getSettingValue(db, GUEST_LOGIN_ENABLED_KEY, 'true', businessId, null)
+    : 'true';
+
   return {
     heading_1: map['smart_order_heading_1'] || '',
     color_1: map['smart_order_color_1'] || '#111827',
@@ -291,6 +300,7 @@ async function fetchHeadlineConfig(businessId = null, locationId = null) {
     product_layout: map['smart_order_product_layout'] === 'layout_2' ? 'layout_2' : 'layout_1',
     order_type: qrOrderType,
     qr_order_type: qrOrderType,
+    guest_login_enabled: parseBooleanSetting(rawGuestLogin, true),
   };
 }
 
@@ -1083,17 +1093,43 @@ async function saveConfig(req, res) {
       });
     }
     const businessId = String(rawBiz).trim();
-    const locCheck = await resolveWriteLocationIds(req, { multi: false, requireActive: false });
-    if (!locCheck.valid) {
-      return res.status(locCheck.statusCode || 400).json({
-        success: false,
-        message: locCheck.message,
-      });
-    }
-    const targetLocationId = locCheck.locationIds[0];
-
     const body = req.body.config || req.body;
-    const { heading_1, color_1, heading_2, color_2, product_layout, order_type, qr_order_type } = body;
+    const {
+      heading_1,
+      color_1,
+      heading_2,
+      color_2,
+      product_layout,
+      order_type,
+      qr_order_type,
+      guest_login_enabled,
+      smart_order_guest_login_enabled,
+    } = body;
+
+    const rawGuestToggle =
+      guest_login_enabled !== undefined ? guest_login_enabled : smart_order_guest_login_enabled;
+    const hasLocationScopedUpdates =
+      heading_1 !== undefined ||
+      color_1 !== undefined ||
+      heading_2 !== undefined ||
+      color_2 !== undefined ||
+      product_layout !== undefined ||
+      order_type !== undefined ||
+      qr_order_type !== undefined;
+
+    let targetLocationId = null;
+    if (hasLocationScopedUpdates) {
+      const locCheck = await resolveWriteLocationIds(req, { multi: false, requireActive: false });
+      if (!locCheck.valid) {
+        return res.status(locCheck.statusCode || 400).json({
+          success: false,
+          message: locCheck.message,
+        });
+      }
+      targetLocationId = locCheck.locationIds[0];
+    } else {
+      targetLocationId = await resolveImageReadLocationId(req, businessId);
+    }
 
     const updates = [];
 
@@ -1130,6 +1166,21 @@ async function saveConfig(req, res) {
   VALUES(?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE setting_value = ? `,
         [businessId, targetLocationId, u.key, u.val, u.val]
+      );
+    }
+
+    // Store Guest Login strictly at business level (location_id = 0) across all branches
+    if (rawGuestToggle !== undefined) {
+      const guestVal = parseBooleanSetting(rawGuestToggle, true) ? 'true' : 'false';
+      await db.execute(
+        `DELETE FROM settings WHERE business_id = ? AND setting_key = ? AND location_id <> 0`,
+        [businessId, GUEST_LOGIN_ENABLED_KEY]
+      );
+      await db.execute(
+        `INSERT INTO settings (business_id, location_id, setting_key, setting_value)
+         VALUES (?, 0, ?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = ?`,
+        [businessId, GUEST_LOGIN_ENABLED_KEY, guestVal, guestVal]
       );
     }
 

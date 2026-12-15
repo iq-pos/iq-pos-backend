@@ -307,7 +307,9 @@ function normalizeTaxBreakdownArray(raw) {
         : null;
     const name = String(entry.name || 'Tax').trim() || 'Tax';
     const pct = Math.round(((Number(entry.percentage) || 0) + Number.EPSILON) * 10000) / 10000;
-    const key = taxId !== null ? `id:${taxId}` : `name:${name.toLowerCase()}:${pct}`;
+    const isPw = entry.tax_source === 'product_wise';
+    const prefix = isPw ? 'pw:' : '';
+    const key = taxId !== null ? `${prefix}id:${taxId}` : `${prefix}name:${name.toLowerCase()}:${pct}`;
     if (!merged.has(key)) {
       merged.set(key, {
         tax_id: taxId,
@@ -316,6 +318,10 @@ function normalizeTaxBreakdownArray(raw) {
         taxable_amount: round2(Number(entry.taxable_amount) || 0),
         tax_amount: round2(Number(entry.tax_amount ?? entry.refunded_tax_amount ?? 0)),
         ...(entry.is_default ? { is_default: true } : {}),
+        ...(entry.tax_source ? { tax_source: entry.tax_source } : {}),
+        ...(entry.product_tax_type ? { product_tax_type: entry.product_tax_type } : {}),
+        ...(entry.tax_group_id ? { tax_group_id: entry.tax_group_id } : {}),
+        ...(entry.tax_group_name ? { tax_group_name: entry.tax_group_name } : {}),
       });
     } else {
       const ex = merged.get(key);
@@ -327,14 +333,15 @@ function normalizeTaxBreakdownArray(raw) {
 }
 
 function taxComponentKey(entry) {
+  const prefix = entry?.tax_source === 'product_wise' ? 'pw:' : '';
   const taxId =
     entry?.tax_id !== undefined && entry?.tax_id !== null && Number(entry.tax_id) > 0
       ? parseInt(entry.tax_id, 10)
       : null;
-  if (taxId !== null) return `id:${taxId}`;
+  if (taxId !== null) return `${prefix}id:${taxId}`;
   const name = String(entry?.name || 'Tax').trim().toLowerCase() || 'tax';
   const pct = Math.round(((Number(entry?.percentage) || 0) + Number.EPSILON) * 10000) / 10000;
-  return `name:${name}:${pct}`;
+  return `${prefix}name:${name}:${pct}`;
 }
 
 function scaleTaxBreakdownProportional(baseBreakdown = [], ratio = 0, targetSumOverride = null) {
@@ -433,7 +440,17 @@ function computeMultiTaxRefundDetails({
   const orderItems = Array.isArray(order.items) ? order.items : [];
   const itemTaxRefundsByOrderItemId = {};
 
-  if (!nowAllRefunded && reqItems.length > 0 && orderItems.length > 0) {
+  const hasProductWiseSnapshot =
+    origBreakdown.some((x) => x?.tax_source === 'product_wise') ||
+    orderItems.some((oi) => {
+      const snap = parseJsonSafe(oi?.tax_breakdown, null);
+      if (!snap) return false;
+      if (snap.source === 'product_wise' || snap.product_tax_enabled) return true;
+      const taxesArr = Array.isArray(snap.taxes) ? snap.taxes : (Array.isArray(snap) ? snap : []);
+      return taxesArr.some((t) => t?.tax_source === 'product_wise');
+    });
+
+  if (hasProductWiseSnapshot && reqItems.length > 0 && orderItems.length > 0) {
     const orderItemById = new Map();
     for (const oi of orderItems) {
       if (oi && oi.id != null) orderItemById.set(Number(oi.id), oi);
@@ -441,6 +458,7 @@ function computeMultiTaxRefundDetails({
 
     const accumCurrentByKey = new Map();
     let allReqHaveSnapshot = true;
+    let processedAnyItem = false;
 
     for (const ri of reqItems) {
       const oiId = Number(ri.order_item_id ?? ri.id);
@@ -463,6 +481,7 @@ function computeMultiTaxRefundDetails({
       const remainingQtyBefore = Math.max(0, origQty - alreadyRefQty);
       const clampedQty = Math.min(refQty, remainingQtyBefore);
       if (clampedQty <= 0) continue;
+      processedAnyItem = true;
 
       const parsedPrevItemRef = parseJsonSafe(oi.refunded_tax_breakdown, []);
       const prevItemRefMap = new Map();
@@ -490,6 +509,7 @@ function computeMultiTaxRefundDetails({
           name: String(t.name || 'Tax').trim(),
           percentage: Number(t.percentage) || 0,
           tax_amount: refAmt,
+          ...(t.tax_source ? { tax_source: t.tax_source } : {}),
         });
       }
 
@@ -499,7 +519,7 @@ function computeMultiTaxRefundDetails({
       };
     }
 
-    if (allReqHaveSnapshot && accumCurrentByKey.size > 0) {
+    if (allReqHaveSnapshot && processedAnyItem) {
       const currentReductionBreakdown = origBreakdown.map((orig, idx) => {
         const key = taxComponentKey(orig);
         const remCap = prevRemainingBreakdown[idx].tax_amount;
@@ -876,5 +896,6 @@ module.exports = {
   computeOrderRefundSnapshot,
   normalizeTaxBreakdownArray,
   scaleTaxBreakdownProportional,
+  taxComponentKey,
 };
 

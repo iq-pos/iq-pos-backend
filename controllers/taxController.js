@@ -4,11 +4,15 @@ const {
   TAX_OVERRIDE_COLS,
   TAX_GROUP_OVERRIDE_COLS,
   roundPct,
+  deriveLocationTaxMode,
+  getProductTaxFeatureState,
+  syncLinkedProductsForTaxChange,
   fetchTaxesForBusiness,
   fetchTaxGroupsForBusiness,
   getBusinessTaxConfig,
   setBusinessActiveTaxGroup,
 } = require('../utils/taxHelper');
+const { markProductUpdatedForAllTerminals } = require('../utils/productSyncTracker');
 const {
   resolveWriteLocationIds,
   syncEntityLocations,
@@ -26,6 +30,24 @@ function getReadLocationFilter(req) {
     locationId: req.locationScope === 'all' ? null : (req.locationId || null),
     allowedLocationIds: req.locationScope === 'all' ? (req.locationIds || []) : null,
   };
+}
+
+async function syncAffectedProductsToTerminals(businessId, affectedList = []) {
+  const byProduct = new Map();
+  for (const row of affectedList || []) {
+    const pid = Number(row?.product_id);
+    const lid = Number(row?.location_id);
+    if (!Number.isFinite(pid) || pid <= 0) continue;
+    if (!byProduct.has(pid)) byProduct.set(pid, new Set());
+    if (Number.isFinite(lid) && lid > 0) byProduct.get(pid).add(lid);
+  }
+  for (const [pid, locSet] of byProduct.entries()) {
+    try {
+      await markProductUpdatedForAllTerminals(pid, businessId, 'updated', {
+        locationIds: locSet.size > 0 ? Array.from(locSet) : null,
+      });
+    } catch (_) {}
+  }
 }
 
 async function resolveSettingReadLocId(req, businessId) {
@@ -80,11 +102,18 @@ async function getTaxesAndGroups(req, res) {
     const { locationId, allowedLocationIds } = getReadLocationFilter(req);
     const settingLocId = await resolveSettingReadLocId(req, businessId);
 
-    const [bizTaxCfg, taxes, taxGroups] = await Promise.all([
+    const [bizTaxCfg, taxes, taxGroups, productTaxState] = await Promise.all([
       getBusinessTaxConfig(db, businessId, { locationId: settingLocId }),
       fetchTaxesForBusiness(db, businessId, { activeOnly, locationId, allowedLocationIds }),
       fetchTaxGroupsForBusiness(db, businessId, { activeOnly, locationId, allowedLocationIds }),
+      getProductTaxFeatureState(db, businessId, settingLocId),
     ]);
+    const taxMode = deriveLocationTaxMode({
+      activeTaxGroup: bizTaxCfg.activeTaxGroup,
+      activeTaxGroupId: bizTaxCfg.activeTaxGroupId,
+      productBasedTaxAllowed: productTaxState.product_based_tax_allowed,
+      productBasedTaxEnabled: productTaxState.product_based_tax_enabled,
+    });
 
     return res.status(200).json({
       success: true,
@@ -93,6 +122,9 @@ async function getTaxesAndGroups(req, res) {
       default_tax_percentage: bizTaxCfg.fallbackTaxPercentage,
       active_tax_group_id: bizTaxCfg.activeTaxGroupId,
       active_tax_group: bizTaxCfg.activeTaxGroup,
+      product_based_tax_allowed: productTaxState.product_based_tax_allowed,
+      product_based_tax_enabled: productTaxState.product_based_tax_enabled,
+      tax_mode: taxMode,
       taxes,
       tax_groups: taxGroups,
     });
@@ -265,6 +297,11 @@ async function updateTax(req, res) {
         updateLocIds.map((lid) => ({ location_id: lid, values: { percentage, status } })),
         TAX_OVERRIDE_COLS
       );
+      const affectedProducts = await syncLinkedProductsForTaxChange(db, businessId, {
+        taxId,
+        locationIds: updateLocIds,
+      });
+      await syncAffectedProductsToTerminals(businessId, affectedProducts);
     }
 
     const { locationId, allowedLocationIds } = getReadLocationFilter(req);
@@ -314,10 +351,15 @@ async function deleteTax(req, res) {
       return res.status(404).json({ success: false, message: 'Tax not found.' });
     }
 
+    const affectedProducts = await syncLinkedProductsForTaxChange(db, businessId, {
+      taxId,
+      deleted: true,
+    });
     try {
       await db.execute('DELETE FROM tax_locations WHERE tax_id = ?', [taxId]);
     } catch (_) {}
     await db.execute('DELETE FROM taxes WHERE id = ? AND business_id = ?', [taxId, businessId]);
+    await syncAffectedProductsToTerminals(businessId, affectedProducts);
 
     const { locationId, allowedLocationIds } = getReadLocationFilter(req);
     const settingLocId = await resolveSettingReadLocId(req, businessId);
@@ -692,6 +734,12 @@ async function updateTaxGroup(req, res) {
 
       await connLoc.commit();
 
+      const affectedLocProducts = await syncLinkedProductsForTaxChange(db, businessId, {
+        taxGroupId: groupId,
+        locationIds: [targetLocId],
+      });
+      await syncAffectedProductsToTerminals(businessId, affectedLocProducts);
+
       const { locationId, allowedLocationIds } = getReadLocationFilter(req);
       const settingLocId = await resolveSettingReadLocId(req, businessId);
       const [taxGroups, bizTaxCfg] = await Promise.all([
@@ -787,6 +835,12 @@ async function updateTaxGroup(req, res) {
 
     await conn.commit();
 
+    const affectedGroupProducts = await syncLinkedProductsForTaxChange(db, businessId, {
+      taxGroupId: groupId,
+      locationIds: locsToUpsert,
+    });
+    await syncAffectedProductsToTerminals(businessId, affectedGroupProducts);
+
     const { locationId, allowedLocationIds } = getReadLocationFilter(req);
     const settingLocId = await resolveSettingReadLocId(req, businessId);
     const [taxGroups, bizTaxCfg] = await Promise.all([
@@ -838,8 +892,13 @@ async function deleteTaxGroup(req, res) {
       return res.status(403).json({ success: false, message: 'You do not have access to this tax group for the current location.' });
     }
 
+    const affectedDeletedGroupProducts = await syncLinkedProductsForTaxChange(db, businessId, {
+      taxGroupId: groupId,
+      deleted: true,
+    });
     await db.execute('DELETE FROM tax_group_locations WHERE tax_group_id = ?', [groupId]);
     await db.execute('DELETE FROM tax_groups WHERE id = ? AND business_id = ?', [groupId, businessId]);
+    await syncAffectedProductsToTerminals(businessId, affectedDeletedGroupProducts);
 
     // Clear active_tax_group_id if it pointed to this deleted group
     await db.execute(

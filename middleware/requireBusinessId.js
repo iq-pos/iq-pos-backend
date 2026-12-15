@@ -54,13 +54,24 @@ async function requireBusinessId(req, res, next) {
 
   try {
     // 3. FIRST DATABASE OPERATION: Query dedicated businesses table
-    let [rows] = await db.execute(
-      `SELECT id, business_id, company_name, owner_name, email, phone, status, default_location_id
-       FROM businesses 
-       WHERE business_id = ? 
-       LIMIT 1`,
-      [businessId]
-    );
+    let rows = [];
+    try {
+      [rows] = await db.execute(
+        `SELECT id, business_id, company_name, owner_name, email, phone, status, default_location_id
+         FROM businesses 
+         WHERE business_id = ? 
+         LIMIT 1`,
+        [businessId]
+      );
+    } catch (bizErr) {
+      const code = bizErr?.code || bizErr?.errors?.[0]?.code || '';
+      const isSchemaOrMissingTable =
+        code === 'ER_NO_SUCH_TABLE' || code === 'ER_BAD_FIELD_ERROR';
+      if (!isSchemaOrMissingTable) {
+        throw bizErr;
+      }
+      rows = [];
+    }
 
     // Fallback to users table if businesses table hasn't recorded this tenant yet
     if (!rows || rows.length === 0) {
@@ -107,11 +118,30 @@ async function requireBusinessId(req, res, next) {
 
     return next();
   } catch (error) {
+    const nested = Array.isArray(error?.errors) ? error.errors[0] : null;
+    const errCode = error?.code || nested?.code || '';
+    const detail = error?.message || nested?.message || errCode || 'Database error';
     console.error(`[requireBusinessId] Error validating business '${businessId}':`, error);
+
+    if (
+      errCode === 'ECONNREFUSED' ||
+      errCode === 'ETIMEDOUT' ||
+      errCode === 'ENOTFOUND' ||
+      errCode === 'ECONNRESET' ||
+      errCode === 'PROTOCOL_CONNECTION_LOST' ||
+      error?.name === 'AggregateError'
+    ) {
+      return res.status(503).json({
+        success: false,
+        message: `Database connection unavailable (${detail}). Please check that MySQL/MariaDB is running and accepting connections on port 3306.`,
+        error: detail,
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: 'Failed to validate business ID.',
-      error: error.message,
+      error: detail,
     });
   }
 }

@@ -534,7 +534,7 @@ CREATE TABLE `settings` (
 
 LOCK TABLES `settings` WRITE;
 /*!40000 ALTER TABLE `settings` DISABLE KEYS */;
-INSERT INTO `settings` VALUES (26,'product_grid_columns','5','2026-09-11 05:55:26'),(27,'tax_percentage','7.0','2026-08-26 09:22:50'),(33,'register_with_password','false','2026-08-21 10:55:23'),(34,'smart_ordering_base_url','http://localhost:5173','2026-08-21 03:50:04'),(64,'enable_delivery_module','true','2026-08-22 07:41:31'),(82,'show_product_images','true','2026-08-22 12:06:00'),(134,'ods_card_grid_columns','4','2026-08-24 10:58:02'),(219,'kds_card_grid_columns','1','2026-09-11 03:59:54'),(220,'kds_orientation','Vertical','2026-08-29 03:15:38');
+INSERT INTO `settings` VALUES (26,'product_grid_columns','5','2026-09-11 05:55:26'),(27,'tax_percentage','7.0','2026-08-26 09:22:50'),(33,'register_with_password','false','2026-08-21 10:55:23'),(34,'smart_ordering_base_url','https://iq-smart-ordering.vercel.app','2026-08-21 03:50:04'),(64,'enable_delivery_module','true','2026-08-22 07:41:31'),(82,'show_product_images','true','2026-08-22 12:06:00'),(134,'ods_card_grid_columns','4','2026-08-24 10:58:02'),(219,'kds_card_grid_columns','1','2026-09-11 03:59:54'),(220,'kds_orientation','Vertical','2026-08-29 03:15:38');
 /*!40000 ALTER TABLE `settings` ENABLE KEYS */;
 UNLOCK TABLES;
 
