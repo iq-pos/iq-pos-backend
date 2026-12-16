@@ -26,10 +26,22 @@ const {
   assignDeliveryPartner,
   updateDeliveryOrderStatus,
   deleteDeliveryOrder,
+  getDeliveryPartnerContext,
+  loginDeliveryPartner,
+  getDeliveryPartnerMe,
+  getDeliveryPartnerOrders,
+  getDeliveryPartnerOrderById,
 } = require('../controllers/deliveryController');
 
 // Public customer storefront delivery config & banners
 router.get('/config', getDeliveryPublicConfig);
+
+// Delivery Partner Portal endpoints (JWT-authenticated delivery partner, no sockets)
+router.get('/partner/context', getDeliveryPartnerContext);
+router.post('/partner/login', loginDeliveryPartner);
+router.get('/partner/me', getDeliveryPartnerMe);
+router.get('/partner/orders', getDeliveryPartnerOrders);
+router.get('/partner/orders/:id', getDeliveryPartnerOrderById);
 
 // Customer Delivery Orders (Customer JWT enforced inside controller)
 router.post('/orders', placeDeliveryOrder);

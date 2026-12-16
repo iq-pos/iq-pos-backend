@@ -27,6 +27,17 @@ function attachUser(req, res, next) {
       return next();
     }
 
+    if (payload.type === 'delivery_partner') {
+      req.deliveryPartner = {
+        id: payload.id ?? null,
+        name: payload.name ?? null,
+        phone: payload.phone ?? null,
+        business_id: payload.business_id ? String(payload.business_id).trim() : null,
+        location_id: payload.location_id != null ? Number(payload.location_id) : null,
+      };
+      return next();
+    }
+
     req.user = {
       id: payload.id ?? null,
       business_id: payload.business_id ? String(payload.business_id).trim() : null,

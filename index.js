@@ -71,6 +71,7 @@ const {
   ensureCentralStocksSchema,
 } = require('./config/ensureSchema');
 const cryptoUtil = require('./utils/cryptoUtil');
+const { searchMapAddresses } = require('./utils/mapSearch');
 const { requireAuth } = require('./middleware/requireAuth');
 const { attachUser } = require('./middleware/attachUser');
 const { requireBusinessId } = require('./middleware/requireBusinessId');
@@ -230,6 +231,38 @@ app.get('/api/health', (req, res) => {
     status: 'OK',
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/maps/config', (req, res) => {
+  res.status(200).json({
+    success: true,
+    google_maps_api_key: String(process.env.GOOGLE_MAPS_API_KEY || '').trim(),
+  });
+});
+
+app.get('/api/maps/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || req.query.query || '').trim();
+    if (q.length < 2) {
+      return res.status(400).json({
+        success: false,
+        message: 'Enter at least 2 characters to search a location.',
+        results: [],
+      });
+    }
+    const results = await searchMapAddresses(q);
+    return res.status(200).json({
+      success: true,
+      results,
+    });
+  } catch (error) {
+    console.error('maps/search error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to search location.',
+      results: [],
+    });
+  }
 });
 
 // ── 404 handler ──────────────────────────────────────
