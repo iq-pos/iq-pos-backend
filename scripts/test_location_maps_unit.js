@@ -525,11 +525,148 @@ async function testMapSearch() {
   assert.equal(phResults[0].longitude, 77.6408);
 }
 
+async function testCustomerRegisterAndLocationCrudRegressions() {
+  console.log('6. Testing registerCustomer & location CRUD regressions (no ReferenceError)...');
+  const origExecute = db.execute;
+  const origGetConnection = db.getConnection;
+
+  const locRecord = {
+    id: 22,
+    business_id: 'BIZ1',
+    name: 'Branch Two',
+    location_code: 'BR02',
+    address: '2nd Cross, Indiranagar',
+    city: 'Bengaluru',
+    state: 'Karnataka',
+    postal_code: '560038',
+    country: 'India',
+    latitude: null,
+    longitude: null,
+    timezone: 'Asia/Kolkata',
+    is_default: 0,
+    status: 'Active',
+  };
+
+  let insertedCustomer = null;
+
+  const handleSql = async (sql, params = []) => {
+    const s = String(sql).replace(/\s+/g, ' ').trim();
+    if (s.includes('FROM businesses WHERE business_id = ?')) {
+      return [[{ business_id: 'BIZ1', company_name: 'Cafe', status: 'Active' }]];
+    }
+    if (s.includes('FROM customers WHERE phone = ?')) {
+      return [[]];
+    }
+    if (s.startsWith('INSERT INTO customers ')) {
+      insertedCustomer = {
+        id: 777,
+        name: params[0],
+        phone: params[1],
+        dob: params[3],
+        email: params[4],
+        address: params[5],
+        status: params[6],
+        business_id: params[7],
+      };
+      return [{ insertId: 777 }];
+    }
+    if (s.includes('FROM locations WHERE id = ? AND business_id = ?')) {
+      return Number(params[0]) === 22 && params[1] === 'BIZ1' ? [[{ ...locRecord }]] : [[]];
+    }
+    if (s.includes('FROM locations WHERE id = ? LIMIT 1')) {
+      return Number(params[0]) === 22 ? [[{ ...locRecord }]] : [[]];
+    }
+    if (s.includes('FROM locations WHERE business_id = ? AND')) {
+      return [[]];
+    }
+    if (s.startsWith('SELECT COUNT(*) AS cnt FROM locations WHERE business_id = ?')) {
+      return [[{ cnt: 2 }]];
+    }
+    if (s.includes('SELECT COUNT(*) AS cnt FROM')) {
+      return [[{ cnt: 0 }]];
+    }
+    if (s.startsWith('UPDATE locations SET name = ?')) {
+      locRecord.name = params[0];
+      return [{ affectedRows: 1 }];
+    }
+    if (s.startsWith('UPDATE locations SET is_default = 0')) {
+      return [{ affectedRows: 1 }];
+    }
+    if (s.startsWith('UPDATE locations SET is_default = 1')) {
+      locRecord.is_default = 1;
+      return [{ affectedRows: 1 }];
+    }
+    if (s.startsWith('UPDATE businesses SET default_location_id = ?')) {
+      return [{ affectedRows: 1 }];
+    }
+    if (s.startsWith('DELETE FROM locations')) {
+      return [{ affectedRows: 1 }];
+    }
+    return [[]];
+  };
+
+  db.execute = handleSql;
+  db.getConnection = async () => ({
+    execute: handleSql,
+    beginTransaction: async () => {},
+    commit: async () => {},
+    rollback: async () => {},
+    release: () => {},
+  });
+
+  try {
+    // Regression 1: registerCustomer must work without latitude/longitude fields
+    const reg = await runHandler(customerController.registerCustomer, {
+      businessId: 'BIZ1',
+      body: {
+        name: 'Priya',
+        phone: '9876500011',
+        password: 'Password1!',
+        address: 'Indiranagar, Bengaluru',
+        business_id: 'BIZ1',
+      },
+    });
+    assert.equal(reg.status, 201, `Expected 201 from registerCustomer, got ${reg.status}: ${JSON.stringify(reg.body)}`);
+    assert.equal(reg.body.success, true);
+    assert.equal(reg.body.customer.latitude, null);
+    assert.equal(reg.body.customer.longitude, null);
+    assert(insertedCustomer && insertedCustomer.id === 777);
+
+    // Regression 2: locationController CRUD handlers must not throw ReferenceError: body is not defined
+    const updLoc = await runHandler(locationController.updateLocation, {
+      businessId: 'BIZ1',
+      params: { id: '22' },
+      user: { id: 1, role: 'Admin', business_id: 'BIZ1' },
+      body: { name: 'Branch Two Updated' },
+    });
+    assert.equal(updLoc.status, 200, `Expected 200 from updateLocation, got ${updLoc.status}: ${JSON.stringify(updLoc.body)}`);
+
+    const defLoc = await runHandler(locationController.setDefaultLocation, {
+      businessId: 'BIZ1',
+      params: { id: '22' },
+      user: { id: 1, role: 'Admin', business_id: 'BIZ1' },
+    });
+    assert.equal(defLoc.status, 200, `Expected 200 from setDefaultLocation, got ${defLoc.status}: ${JSON.stringify(defLoc.body)}`);
+
+    locRecord.is_default = 0;
+    const delLoc = await runHandler(locationController.deleteLocation, {
+      businessId: 'BIZ1',
+      params: { id: '22' },
+      user: { id: 1, role: 'Admin', business_id: 'BIZ1' },
+    });
+    assert.equal(delLoc.status, 200, `Expected 200 from deleteLocation, got ${delLoc.status}: ${JSON.stringify(delLoc.body)}`);
+  } finally {
+    db.execute = origExecute;
+    db.getConnection = origGetConnection;
+  }
+}
+
 (async () => {
   testGeoValidator();
   testNoSocketConstraint();
   await testBusinessAndCustomerCoordinates();
   await testDeliveryPartnerPortalAndDualOrderCoords();
   await testMapSearch();
+  await testCustomerRegisterAndLocationCrudRegressions();
   console.log('ALL_LOCATION_MAPS_BACKEND_TESTS_PASSED');
 })();

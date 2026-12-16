@@ -82,7 +82,7 @@ async function fetchLocationCounts(businessId) {
       [businessId]
     );
     for (const r of termRows) bump(r.location_id, 'terminals_count', r.cnt);
-  } catch (_) {}
+  } catch (_) { }
 
   try {
     const [tblRows] = await db.execute(
@@ -93,7 +93,7 @@ async function fetchLocationCounts(businessId) {
       [businessId]
     );
     for (const r of tblRows) bump(r.location_id, 'tables_count', r.cnt);
-  } catch (_) {}
+  } catch (_) { }
 
   try {
     const [usrRows] = await db.execute(
@@ -105,7 +105,7 @@ async function fetchLocationCounts(businessId) {
       [businessId]
     );
     for (const r of usrRows) bump(r.location_id, 'staff_count', r.cnt);
-  } catch (_) {}
+  } catch (_) { }
 
   return counts;
 }
@@ -326,7 +326,7 @@ async function createLocation(req, res) {
       location: formatLocationRow(createdRows[0]),
     });
   } catch (error) {
-    if (conn) await conn.rollback().catch(() => {});
+    if (conn) await conn.rollback().catch(() => { });
     console.error('createLocation error:', error);
     return res.status(500).json({ success: false, message: 'Failed to create location.' });
   } finally {
@@ -350,17 +350,6 @@ async function updateLocation(req, res) {
     const name = String(body.name || '').trim();
     if (!name) {
       return res.status(400).json({ success: false, message: 'Location name is required.' });
-    }
-
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
     }
 
     conn = await db.getConnection();
@@ -491,7 +480,7 @@ async function updateLocation(req, res) {
       location: formatLocationRow(updatedRows[0], counts),
     });
   } catch (error) {
-    if (conn) await conn.rollback().catch(() => {});
+    if (conn) await conn.rollback().catch(() => { });
     console.error('updateLocation error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update location.' });
   } finally {
@@ -548,17 +537,6 @@ async function setDefaultLocation(req, res) {
       return res.status(400).json({ success: false, message: 'Invalid location ID.' });
     }
 
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
-    }
-
     conn = await db.getConnection();
     await conn.beginTransaction();
 
@@ -588,7 +566,7 @@ async function setDefaultLocation(req, res) {
       message: `"${rows[0].name}" is now the default location.`,
     });
   } catch (error) {
-    if (conn) await conn.rollback().catch(() => {});
+    if (conn) await conn.rollback().catch(() => { });
     console.error('setDefaultLocation error:', error);
     return res.status(500).json({ success: false, message: 'Failed to set default location.' });
   } finally {
@@ -606,17 +584,6 @@ async function deleteLocation(req, res) {
     const locId = parseInt(req.params.id, 10);
     if (!Number.isFinite(locId) || locId <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid location ID.' });
-    }
-
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
     }
 
     conn = await db.getConnection();
@@ -701,7 +668,7 @@ async function deleteLocation(req, res) {
       message: `Location "${rows[0].name}" deleted successfully.`,
     });
   } catch (error) {
-    if (conn) await conn.rollback().catch(() => {});
+    if (conn) await conn.rollback().catch(() => { });
     console.error('deleteLocation error:', error);
     return res.status(500).json({ success: false, message: 'Failed to delete location.' });
   } finally {
