@@ -4,6 +4,7 @@ const { Writable } = require('stream');
 const {
   parseSemanticVersion,
   selectApkAsset,
+  selectReleaseAsset,
   createGetLatestReleaseHandler,
   createDownloadAssetHandler,
 } = require('../controllers/appUpdateController');
@@ -72,7 +73,16 @@ async function runTests() {
     'pos'
   );
   assert.strictEqual(pickedPos.id, 11);
-  console.log('✅ 2. APK asset selection passed');
+  const pickedWin = selectReleaseAsset(
+    [
+      { id: 20, name: 'iq-pos-v1.1.0.apk', browser_download_url: 'https://github.com/p.apk' },
+      { id: 21, name: 'iq-pos-windows-v1.1.0.zip', browser_download_url: 'https://github.com/w.zip' },
+      { id: 22, name: 'iq-pos-windows-setup-v1.1.0.exe', browser_download_url: 'https://github.com/w.exe' },
+    ],
+    { platform: 'windows', appTarget: 'pos' }
+  );
+  assert.strictEqual(pickedWin.id, 22);
+  console.log('✅ 2. APK & Windows installer asset selection passed');
 
   const prevToken = process.env.GITHUB_TOKEN;
   try {
@@ -101,7 +111,7 @@ async function runTests() {
                 size: 25165824,
                 content_type: 'application/vnd.android.package-archive',
                 browser_download_url:
-                  'https://github.com/santhoshsivan-23/iq-restaurant-pos/releases/download/v1.1.0/app-release.apk',
+                  'https://github.com/iq-pos/iq-pos-app/releases/download/v1.1.0/app-release.apk',
               },
             ],
           }),
@@ -113,7 +123,7 @@ async function runTests() {
     assert.strictEqual(okRes.statusCode, 200);
     assert.strictEqual(
       seenUrl,
-      'https://api.github.com/repos/santhoshsivan-23/iq-restaurant-pos/releases/latest'
+      'https://api.github.com/repos/iq-pos/iq-pos-app/releases/latest'
     );
     assert.strictEqual(seenAuth, 'Bearer ghp_test_server_secret');
     assert.strictEqual(okRes.jsonBody.success, true);
@@ -136,6 +146,29 @@ async function runTests() {
     assert.strictEqual(unauthRes.statusCode, 503);
     assert.strictEqual(unauthRes.jsonBody.code, 'GITHUB_AUTH_REQUIRED');
     console.log('✅ 4. Private repo missing token handling passed');
+
+    // 4b. Public repo with no published releases yet -> 404 RELEASE_NOT_FOUND
+    const publicEmptyHandler = createGetLatestReleaseHandler({
+      fetchImpl: async (url) => {
+        if (url.endsWith('/releases/latest')) {
+          return {
+            ok: false,
+            status: 404,
+            json: async () => ({ message: 'Not Found' }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ full_name: 'iq-pos/iq-pos-app', private: false }),
+        };
+      },
+    });
+    const publicEmptyRes = createMockRes();
+    await publicEmptyHandler({ query: {} }, publicEmptyRes);
+    assert.strictEqual(publicEmptyRes.statusCode, 404);
+    assert.strictEqual(publicEmptyRes.jsonBody.code, 'RELEASE_NOT_FOUND');
+    console.log('✅ 4b. Public repo empty releases handling passed');
 
     // 5. No APK asset on release -> 422 NO_APK_ASSET
     process.env.GITHUB_TOKEN = 'ghp_test_server_secret';
@@ -220,6 +253,60 @@ async function runTests() {
     assert.strictEqual(dlRes.headers['content-length'], String(apkBytes.length));
     assert.strictEqual(dlRes.getBodyBuffer().toString(), apkBytes.toString());
     console.log('✅ 8. Private APK asset streaming & redirect security passed');
+
+    // 9. Windows platform release lookup & installer streaming
+    const winHandler = createGetLatestReleaseHandler({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: 'v1.1.0',
+          name: 'Release 1.1.0',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              id: 9001,
+              name: 'iq-pos-v1.1.0.apk',
+              size: 1000,
+              browser_download_url: 'https://github.com/iq-pos/iq-pos-app/releases/download/v1.1.0/iq-pos-v1.1.0.apk',
+            },
+            {
+              id: 9002,
+              name: 'iq-pos-windows-v1.1.0.zip',
+              size: 2000,
+              browser_download_url: 'https://github.com/iq-pos/iq-pos-app/releases/download/v1.1.0/iq-pos-windows-v1.1.0.zip',
+            },
+            {
+              id: 9003,
+              name: 'iq-pos-windows-setup-v1.1.0.exe',
+              size: 3000,
+              browser_download_url: 'https://github.com/iq-pos/iq-pos-app/releases/download/v1.1.0/iq-pos-windows-setup-v1.1.0.exe',
+            },
+          ],
+        }),
+      }),
+    });
+    const winRes = createMockRes();
+    await winHandler({ query: { platform: 'windows' } }, winRes);
+    assert.strictEqual(winRes.statusCode, 200);
+    assert.strictEqual(winRes.jsonBody.platform, 'windows');
+    assert.strictEqual(winRes.jsonBody.assets[0].id, 9003);
+    assert.strictEqual(
+      winRes.jsonBody.assets[0].proxy_download_path,
+      '/api/app-update/download/9003?platform=windows'
+    );
+
+    const winDlRes = createMockRes();
+    await new Promise((resolve, reject) => {
+      winDlRes.on('finish', resolve);
+      winDlRes.on('error', reject);
+      dlHandler({ params: { assetId: '9003' }, query: { platform: 'windows' } }, winDlRes);
+    });
+    assert.strictEqual(winDlRes.statusCode, 200);
+    assert.strictEqual(winDlRes.headers['content-type'], 'application/octet-stream');
+    assert.ok(winDlRes.headers['content-disposition'].includes('.exe'));
+    console.log('✅ 9. Windows installer release lookup & streaming passed');
   } finally {
     if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = prevToken;

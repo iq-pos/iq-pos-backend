@@ -286,7 +286,7 @@ async function fetchPerLocationCounts(businessId = null) {
       params
     );
     for (const r of tRows) bump(r.location_id, 'terminal_count', r.cnt);
-  } catch (_) {}
+  } catch (_) { }
 
   try {
     const [oRows] = await db.query(
@@ -294,7 +294,7 @@ async function fetchPerLocationCounts(businessId = null) {
       params
     );
     for (const r of oRows) bump(r.location_id, 'order_count', r.cnt);
-  } catch (_) {}
+  } catch (_) { }
 
   try {
     const staffWhere = businessId ? 'WHERE ul.business_id = ? AND u.role != \'Admin\'' : 'WHERE u.role != \'Admin\'';
@@ -307,7 +307,7 @@ async function fetchPerLocationCounts(businessId = null) {
       params
     );
     for (const r of sRows) bump(r.location_id, 'staff_count', r.cnt);
-  } catch (_) {}
+  } catch (_) { }
 
   return counts;
 }
@@ -415,8 +415,8 @@ async function getBusinesses(req, res) {
         b.business_id,
         COALESCE(NULLIF(b.company_name, ''), b.owner_name, b.business_id) AS business_name,
         COALESCE(NULLIF(b.industry, ''), 'Hospitality') AS business_type,
-        COALESCE(NULLIF(b.owner_name, ''), u.username, 'Owner') AS owner_name,
-        COALESCE(u.username, b.owner_name, '') AS username,
+        COALESCE(NULLIF(b.owner_name, ''), MAX(u.username), 'Owner') AS owner_name,
+        COALESCE(MAX(u.username), b.owner_name, '') AS username,
         b.email,
         b.phone,
         COALESCE(b.status, 'Active') AS status,
@@ -513,8 +513,8 @@ async function getBusinessById(req, res) {
         b.business_id,
         COALESCE(NULLIF(b.company_name, ''), b.owner_name, b.business_id) AS business_name,
         COALESCE(NULLIF(b.industry, ''), 'Hospitality') AS business_type,
-        COALESCE(NULLIF(b.owner_name, ''), u.username, 'Owner') AS owner_name,
-        COALESCE(u.username, b.owner_name, '') AS username,
+        COALESCE(NULLIF(b.owner_name, ''), MAX(u.username), 'Owner') AS owner_name,
+        COALESCE(MAX(u.username), b.owner_name, '') AS username,
         b.email,
         b.phone,
         COALESCE(b.status, 'Active') AS status,
@@ -880,12 +880,12 @@ async function updateBusinessRenewal(req, res) {
 }
 
 module.exports = {
-    registerSuperAdmin,
-    loginSuperAdmin,
-    getDashboardOverview,
-    getBusinesses,
-    getBusinessById,
-    updateBusinessStatus,
-    updateBusinessModules,
-    updateBusinessRenewal,
-  };
+  registerSuperAdmin,
+  loginSuperAdmin,
+  getDashboardOverview,
+  getBusinesses,
+  getBusinessById,
+  updateBusinessStatus,
+  updateBusinessModules,
+  updateBusinessRenewal,
+};

@@ -279,16 +279,16 @@ async function getProductsByCategory(req, res) {
       : buildDefaultOverrideJoinSql('category_locations', 'category_id', 'c', 'cl_ov', req);
     const [allCategoriesWithCounts] = await db.execute(
       `SELECT c.id, c.business_id, c.name, c.description,
-              COALESCE(cl_ov.status, 'Active') AS status,
-              COALESCE(cl_ov.display_order, 0) AS display_order,
-              c.created_at, COALESCE(cl_ov.updated_at, c.updated_at) AS updated_at,
+              COALESCE(MAX(cl_ov.status), 'Active') AS status,
+              COALESCE(MAX(cl_ov.display_order), 0) AS display_order,
+              c.created_at, COALESCE(MAX(cl_ov.updated_at), c.updated_at) AS updated_at,
               COUNT(p.id) AS product_count
          FROM categories c
          ${catsCountOvJoin.joinSql}
          LEFT JOIN products p ON c.id = p.category_id AND p.business_id = ? AND ${prodLocFilter.clause}
         WHERE c.business_id = ? AND ${catLocFilter.clause}
         GROUP BY c.id
-        ORDER BY COALESCE(cl_ov.display_order, 0) ASC, c.name ASC`,
+        ORDER BY COALESCE(MAX(cl_ov.display_order), 0) ASC, c.name ASC`,
       [...catsCountOvJoin.params, businessId, ...prodLocFilter.params, businessId, ...catLocFilter.params]
     );
 
