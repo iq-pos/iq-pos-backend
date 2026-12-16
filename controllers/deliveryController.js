@@ -39,6 +39,7 @@ const {
   createTicketForDeliveryOrder,
   closeTicketsForDeliveryOrder,
 } = require('./kitchenTicketController');
+const stockService = require('../services/stockService');
 
 const CUSTOMER_JWT_SECRET = process.env.JWT_SECRET || 'iq_pos_smart_ordering_jwt_secret_key_2026';
 
@@ -569,13 +570,27 @@ async function placeDeliveryOrder(req, res) {
     const orderNumber = await generateDeliveryOrderNumber(conn, businessId);
     const notesVal = notes != null && String(notes).trim() !== '' ? String(notes).trim() : null;
 
+    // Validate & atomically deduct tracked stock immediately on Delivery order placement
+    const deliveryStockRes = await stockService.applyTransactionalStockDelta(conn, {
+      businessId,
+      locationId,
+      items: itemsToPersist,
+      previousQtyMap: null,
+      orderId: null,
+      orderNumber,
+      userId: null,
+      changeTypeSale: 'Sale',
+      notesPrefix: 'Sold in Delivery Order',
+      throwOnInsufficient: true,
+    });
+
     const [insRes] = await conn.execute(
       `INSERT INTO delivery_orders
         (order_number, business_id, location_id, customer_id, delivery_partner_id, main_order_id,
          order_items, subtotal, delivery_fee, tax_group_id, tax_group_name, tax_percentage, tax_amount,
          tax_breakdown, discount_amount, round_off_amount, grand_total, delivery_address, notes,
-         payment_method, payment_status, delivery_status, is_scheduled)
-       VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, 'Pending', 0)`,
+         payment_method, payment_status, delivery_status, stock_deducted, stock_restored, is_scheduled)
+       VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, 'Pending', 1, 0, 0)`,
       [
         orderNumber,
         businessId,
@@ -612,10 +627,14 @@ async function placeDeliveryOrder(req, res) {
     return res.status(201).json({
       success: true,
       message: 'Delivery order placed successfully.',
+      updated_stocks: deliveryStockRes.updatedStocks || [],
       order: formatDeliveryOrder(createdRows[0]),
     });
   } catch (error) {
     if (conn) await conn.rollback().catch(() => {});
+    if (error instanceof stockService.InsufficientStockError) {
+      return res.status(error.statusCode || 409).json(error.toPayload());
+    }
     console.error('placeDeliveryOrder error:', error);
     return res.status(500).json({ success: false, message: 'Failed to place delivery order.' });
   } finally {
@@ -1538,21 +1557,23 @@ async function promoteCompletedDeliveryOrderToMainOrders(conn, deliveryRow, acto
     if (mods.length > 0) {
       await persistOrderItemModifiers(conn, mainOrderId, insItem.insertId, businessId, qty, mods, locationId);
     }
+  }
 
-    if (it.product_id) {
-      await applyOrderLocationStockDelta(conn, {
-        productId: parseInt(it.product_id, 10),
-        variationId: it.variation_id ? parseInt(it.variation_id, 10) : null,
-        locationId,
-        businessId,
-        delta: qty,
-        orderId: mainOrderId,
-        userId: actorUser?.id ?? null,
-        changeType: 'Sale',
-        notes: `Sold in Delivery Order #${mainOrderNumber}`,
-        mode: 'deduct',
-      });
-    }
+  // Legacy pre-migration delivery orders created with stock_deducted = 0 still deduct cleanly once
+  if (Number(deliveryRow.stock_deducted) !== 1) {
+    await stockService.applyTransactionalStockDelta(conn, {
+      businessId,
+      locationId,
+      items: itemsToInsert,
+      previousQtyMap: null,
+      orderId: mainOrderId,
+      orderNumber: mainOrderNumber,
+      userId: actorUser?.id ?? null,
+      changeTypeSale: 'Sale',
+      notesPrefix: 'Sold in Delivery Order',
+      throwOnInsufficient: true,
+    });
+    await conn.execute('UPDATE delivery_orders SET stock_deducted = 1 WHERE id = ?', [deliveryRow.id]);
   }
 
   await recordOrderPayments(conn, {
@@ -1697,6 +1718,22 @@ async function updateDeliveryOrderStatus(req, res) {
     }
     if (nextStatus === 'Cancelled') {
       setClauses.push('cancelled_at = COALESCE(cancelled_at, NOW())');
+      if (Number(current.stock_deducted) === 1 && Number(current.stock_restored) !== 1) {
+        const rawItems = parseJsonField(current.order_items, []);
+        if (Array.isArray(rawItems) && rawItems.length > 0) {
+          await stockService.restoreOrderStock(conn, {
+            businessId,
+            locationId: current.location_id,
+            items: rawItems,
+            orderId: current.main_order_id || null,
+            userId: user?.id ?? null,
+            changeType: 'Cancellation',
+            notes: `Restocked from Cancelled Delivery #${current.order_number}`,
+            enforceOrderItemCap: false,
+          });
+        }
+        setClauses.push('stock_restored = 1');
+      }
     }
 
     let promotedMainOrderId = current.main_order_id || null;
@@ -1747,6 +1784,9 @@ async function updateDeliveryOrderStatus(req, res) {
     });
   } catch (error) {
     if (conn) await conn.rollback().catch(() => {});
+    if (error instanceof stockService.InsufficientStockError) {
+      return res.status(error.statusCode || 409).json(error.toPayload());
+    }
     console.error('updateDeliveryOrderStatus error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update delivery status.' });
   } finally {
@@ -1769,7 +1809,7 @@ async function deleteDeliveryOrder(req, res) {
     await conn.beginTransaction();
 
     const [rows] = await conn.execute(
-      'SELECT id, location_id, delivery_status, main_order_id FROM delivery_orders WHERE id = ? AND business_id = ? LIMIT 1 FOR UPDATE',
+      'SELECT id, order_number, location_id, delivery_status, main_order_id, order_items, stock_deducted, stock_restored FROM delivery_orders WHERE id = ? AND business_id = ? LIMIT 1 FOR UPDATE',
       [orderId, businessId]
     );
     if (rows.length === 0) {
@@ -1787,6 +1827,26 @@ async function deleteDeliveryOrder(req, res) {
         success: false,
         message: 'Completed delivery orders are stored in Sales History and cannot be deleted from Delivery.',
       });
+    }
+
+    if (
+      row.delivery_status !== 'Cancelled' &&
+      Number(row.stock_deducted) === 1 &&
+      Number(row.stock_restored) !== 1
+    ) {
+      const rawItems = parseJsonField(row.order_items, []);
+      if (Array.isArray(rawItems) && rawItems.length > 0) {
+        await stockService.restoreOrderStock(conn, {
+          businessId,
+          locationId: row.location_id,
+          items: rawItems,
+          orderId: null,
+          userId: auth.user?.id ?? null,
+          changeType: 'Cancellation',
+          notes: `Restocked from Deleted Delivery #${row.order_number || orderId}`,
+          enforceOrderItemCap: false,
+        });
+      }
     }
 
     await conn.execute('DELETE FROM delivery_orders WHERE id = ? AND business_id = ?', [orderId, businessId]);

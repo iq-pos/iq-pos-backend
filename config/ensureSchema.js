@@ -5191,6 +5191,84 @@ async function ensureDeliverySchema() {
   }
 }
 
+/**
+ * Ensures the centralized `stocks` table and duplicate-restoration guards on
+ * `order_items` / `delivery_orders`, performing a one-time backfill from legacy
+ * `product_locations.stock` and `product_variation_locations.stock` on creation.
+ */
+async function ensureCentralStocksSchema() {
+  try {
+    const stocksExisted = await tableExists('stocks');
+    if (
+      !stocksExisted &&
+      (await tableExists('locations')) &&
+      (await tableExists('products')) &&
+      (await tableExists('product_variations'))
+    ) {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS \`stocks\` (
+          \`id\`                 INT AUTO_INCREMENT PRIMARY KEY,
+          \`business_id\`        VARCHAR(50) NOT NULL,
+          \`location_id\`        INT         NOT NULL,
+          \`product_id\`         INT         NOT NULL,
+          \`variation_id\`       INT         NULL DEFAULT NULL,
+          \`variation_scope_id\` INT GENERATED ALWAYS AS (COALESCE(\`variation_id\`, 0)) STORED,
+          \`stock\`              INT         NOT NULL DEFAULT 0,
+          \`created_at\`         TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          \`updated_at\`         TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY \`uq_stocks_biz_loc_prod_var\` (\`business_id\`, \`location_id\`, \`product_id\`, \`variation_scope_id\`),
+          KEY \`idx_stocks_biz_loc\` (\`business_id\`, \`location_id\`),
+          KEY \`idx_stocks_prod_loc\` (\`product_id\`, \`location_id\`),
+          KEY \`idx_stocks_var_loc\` (\`variation_id\`, \`location_id\`),
+          CONSTRAINT \`fk_stocks_location\` FOREIGN KEY (\`location_id\`) REFERENCES \`locations\` (\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_stocks_product\` FOREIGN KEY (\`product_id\`) REFERENCES \`products\` (\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_stocks_variation\` FOREIGN KEY (\`variation_id\`) REFERENCES \`product_variations\` (\`id\`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+      `);
+      console.log('🛠️  Created centralized table stocks');
+
+      if (await tableExists('product_locations')) {
+        await db.query(`
+          INSERT IGNORE INTO \`stocks\` (\`business_id\`, \`location_id\`, \`product_id\`, \`variation_id\`, \`stock\`)
+          SELECT pl.business_id, pl.location_id, pl.product_id, NULL, GREATEST(0, COALESCE(pl.stock, 0))
+          FROM \`product_locations\` pl
+          INNER JOIN \`products\` p ON p.id = pl.product_id
+          WHERE p.has_variations = 0
+            AND (COALESCE(pl.track_stock, 0) = 1 OR COALESCE(pl.stock, 0) > 0)
+        `);
+      }
+
+      if (await tableExists('product_variation_locations')) {
+        await db.query(`
+          INSERT IGNORE INTO \`stocks\` (\`business_id\`, \`location_id\`, \`product_id\`, \`variation_id\`, \`stock\`)
+          SELECT pvl.business_id, pvl.location_id, pvl.product_id, pvl.variation_id, GREATEST(0, COALESCE(pvl.stock, 0))
+          FROM \`product_variation_locations\` pvl
+          INNER JOIN \`product_variations\` pv ON pv.id = pvl.variation_id
+          WHERE pv.is_deleted = 0
+            AND (COALESCE(pvl.track_stock, 0) = 1 OR COALESCE(pvl.stock, 0) > 0)
+        `);
+      }
+      console.log('🛠️  Backfilled existing product & variation stocks into stocks table');
+    }
+
+    if (await tableExists('order_items')) {
+      await ensureColumn('order_items', 'restored_quantity', 'INT NOT NULL DEFAULT 0 AFTER `refunded_quantity`');
+    }
+
+    if (await tableExists('delivery_orders')) {
+      const addedDeducted = await ensureColumn('delivery_orders', 'stock_deducted', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `delivery_status`');
+      await ensureColumn('delivery_orders', 'stock_restored', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `stock_deducted`');
+      if (addedDeducted) {
+        await db.query(
+          "UPDATE `delivery_orders` SET `stock_deducted` = 1 WHERE `delivery_status` = 'Completed' OR `main_order_id` IS NOT NULL"
+        );
+      }
+    }
+  } catch (error) {
+    console.error('⚠️  ensureCentralStocksSchema failed:', error.message);
+  }
+}
+
 module.exports = {
   ensureColumn,
   ensureIndex,
@@ -5233,6 +5311,7 @@ module.exports = {
   ensureDeliverySchema,
   ensureOfflinePosSchema,
   ensureOfflinePosIndexes,
+  ensureCentralStocksSchema,
   seedDefaultSettingsForLocation,
   ensureDefaultPaymentMethodsForLocation,
 };

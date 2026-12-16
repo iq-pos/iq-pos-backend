@@ -68,6 +68,7 @@ const {
   ensureOfflinePosSchema,
   ensureOfflinePosIndexes,
   ensureDeliverySchema,
+  ensureCentralStocksSchema,
 } = require('./config/ensureSchema');
 const cryptoUtil = require('./utils/cryptoUtil');
 const { requireAuth } = require('./middleware/requireAuth');
@@ -203,11 +204,13 @@ const modifierSetRoutes = require('./routes/modifierSetRoutes');
 const variationRoutes = require('./routes/variationRoutes');
 const salesCommissionRoutes = require('./routes/salesCommissionRoutes');
 const deliveryRoutes = require('./routes/deliveryRoutes');
+const stockRoutes = require('./routes/stockRoutes');
 app.use('/api/modifiers', requireBusinessId, requireLocationId, modifierRoutes);
 app.use('/api/modifier-sets', requireBusinessId, requireLocationId, modifierSetRoutes);
 app.use('/api/variations', requireBusinessId, requireLocationId, variationRoutes);
 app.use('/api/sales-commission', requireBusinessId, requireLocationId, salesCommissionRoutes);
 app.use('/api/delivery', requireBusinessId, requireLocationId, deliveryRoutes);
+app.use('/api/stocks', requireBusinessId, requireLocationId, stockRoutes);
 
 // ── Report Email Sending (Protected & Multi-part upload) ──────
 const reportUpload = multer({
@@ -313,6 +316,7 @@ server.listen(PORT, async () => {
   await ensureOfflinePosSchema();
   await ensureTransactionsSchema();
   await ensureLocationSchema();
+  await ensureCentralStocksSchema();
   await ensureOfflinePosIndexes();
 });
 

@@ -54,6 +54,7 @@ const {
   shouldRunOrderCommission,
   generateOrderNumber,
 } = require('../controllers/orderController');
+const stockService = require('./stockService');
 
 const VALID_STATUSES = ['Pending', 'KitchenIn', 'Completed', 'Cancelled', 'Canceled'];
 const VALID_TYPES = ['QuickSale', 'DineIn'];
@@ -431,7 +432,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       const serverRow = matchedServer.row;
       const sourceTable = matchedServer.table;
       const [serverItemRows] = await conn.execute(
-        'SELECT id, product_id, product_name, quantity, price, total, notes, product_type, base_price, modifiers_total, combo_items_json FROM order_items WHERE order_id = ? ORDER BY id ASC',
+        'SELECT id, product_id, variation_id, product_name, quantity, COALESCE(refunded_quantity, 0) AS refunded_quantity, COALESCE(restored_quantity, 0) AS restored_quantity, price, total, notes, product_type, base_price, modifiers_total, combo_items_json FROM order_items WHERE order_id = ? ORDER BY id ASC',
         [serverRow.id]
       );
       const conflictCheck = detectSubTerminalModification({
@@ -668,30 +669,49 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         delete item.combo_items_json;
       }
 
-      if (statusVal !== 'Cancelled') {
-        const nextQtyMap = new Map();
-        for (const it of mergedItems) {
-          if (it.product_id) {
-            const sk = `${it.product_id}:${it.variation_id || 0}`;
-            nextQtyMap.set(sk, (nextQtyMap.get(sk) || 0) + it.quantity);
-          }
+      if (statusVal === 'Cancelled' && serverRow.order_status !== 'Cancelled') {
+        const restorableFromServer = serverItemRows
+          .map((it) => ({
+            product_id: it.product_id,
+            variation_id: it.variation_id || null,
+            quantity: Math.max(
+              0,
+              (parseInt(it.quantity, 10) || 0) -
+                (parseInt(it.refunded_quantity, 10) || 0) -
+                (parseInt(it.restored_quantity, 10) || 0)
+            ),
+          }))
+          .filter((it) => it.product_id && it.quantity > 0);
+        if (restorableFromServer.length > 0) {
+          await stockService.restoreOrderStock(conn, {
+            businessId,
+            locationId: orderLocationId,
+            items: restorableFromServer,
+            orderId: serverRow.id,
+            terminalId: termId,
+            userId,
+            changeType: 'Cancellation',
+            notes: `Offline Cancelled Order #${serverRow.order_number}`,
+            enforceOrderItemCap: false,
+          });
         }
-        for (const [sk, nextQty] of nextQtyMap.entries()) {
-          const [pidStr, vidStr] = String(sk).split(':');
-          const prodId = parseInt(pidStr, 10);
-          const varId = parseInt(vidStr, 10) || null;
-          const delta = nextQty - (prevQtyMap.get(sk) || 0);
-          if (delta > 0) {
-            try {
-              await applyOrderLocationStockDelta(conn, {
-                productId: prodId, variationId: varId, locationId: orderLocationId, businessId, delta,
-                orderId: serverRow.id, terminalId: termId, userId, changeType: 'Sale',
-                notes: `Offline Addition on Order #${serverRow.order_number}`, mode: 'deduct',
-              });
-            } catch (stockErr) {
-              console.warn(`[OfflineSync] Stock delta skipped for product ${prodId}:`, stockErr.message);
-            }
-          }
+      } else if (statusVal !== 'Cancelled') {
+        const mergeRes = await stockService.applyTransactionalStockDelta(conn, {
+          businessId,
+          locationId: orderLocationId,
+          items: mergedItems,
+          previousQtyMap: prevQtyMap,
+          orderId: serverRow.id,
+          orderNumber: serverRow.order_number,
+          terminalId: termId,
+          userId,
+          changeTypeSale: 'Sale',
+          changeTypeRestore: 'Restock',
+          notesPrefix: 'Offline Update',
+          throwOnInsufficient: false,
+        });
+        if (mergeRes.stockShortages.length > 0) {
+          console.warn(`[OfflineSync] Stock shortage recorded on merged Order #${serverRow.order_number}:`, mergeRes.stockShortages);
         }
       }
 
@@ -1193,34 +1213,21 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
     }
 
     if (statusVal !== 'Cancelled') {
-      const qtyByKey = new Map();
-      for (const it of normalizedItems) {
-        if (it.product_id) {
-          const sk = `${it.product_id}:${it.variation_id || 0}`;
-          qtyByKey.set(sk, (qtyByKey.get(sk) || 0) + it.quantity);
-        }
-      }
-      for (const [sk, qty] of qtyByKey.entries()) {
-        const [pidStr, vidStr] = String(sk).split(':');
-        const prodId = parseInt(pidStr, 10);
-        const varId = parseInt(vidStr, 10) || null;
-        try {
-          await applyOrderLocationStockDelta(conn, {
-            productId: prodId,
-            variationId: varId,
-            locationId: orderLocationId,
-            businessId,
-            delta: qty,
-            orderId,
-            terminalId: termId,
-            userId,
-            changeType: 'Sale',
-            notes: `Offline Sale Order #${finalOrderNum}`,
-            mode: 'deduct',
-          });
-        } catch (stockErr) {
-          console.warn(`[OfflineSync] Stock delta skipped for product ${prodId}:`, stockErr.message);
-        }
+      const offlineNewStockRes = await stockService.applyTransactionalStockDelta(conn, {
+        businessId,
+        locationId: orderLocationId,
+        items: normalizedItems,
+        previousQtyMap: null,
+        orderId,
+        orderNumber: finalOrderNum,
+        terminalId: termId,
+        userId,
+        changeTypeSale: 'Sale',
+        notesPrefix: 'Offline Sale',
+        throwOnInsufficient: false,
+      });
+      if (offlineNewStockRes.stockShortages.length > 0) {
+        console.warn(`[OfflineSync] Stock shortage recorded on synced Order #${finalOrderNum}:`, offlineNewStockRes.stockShortages);
       }
     }
 

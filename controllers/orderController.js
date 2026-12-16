@@ -33,7 +33,7 @@ const {
   persistOrderItemModifiers,
   attachOrderItemModifiersAndCombos,
 } = require('../utils/modifierHelper');
-const { applyVariationLocationStockDelta } = require('../utils/variationHelper');
+const stockService = require('../services/stockService');
 const {
   validateBusinessId,
 } = require('../utils/businessValidator');
@@ -1572,105 +1572,34 @@ async function applyOrderLocationStockDelta(
   }
 ) {
   if (!productId || !delta) return null;
-  if (variationId && Number.isFinite(Number(variationId)) && Number(variationId) > 0) {
-    return applyVariationLocationStockDelta(conn, {
-      productId,
-      variationId: Number(variationId),
-      locationId,
+  if (mode === 'restore' || delta < 0) {
+    const qty = Math.abs(parseInt(delta, 10) || 0);
+    if (qty <= 0) return null;
+    const restored = await stockService.restoreOrderStock(conn, {
       businessId,
-      delta,
+      locationId,
+      items: [{ product_id: productId, variation_id: variationId, quantity: qty }],
       orderId,
       terminalId,
       userId,
-      changeType,
+      changeType: changeType || 'Restock',
       notes,
-      mode,
+      enforceOrderItemCap: false,
     });
+    return restored[0] || null;
   }
-  const [prods] = await conn.execute(
-    'SELECT id, business_id, name FROM products WHERE id = ? FOR UPDATE',
-    [productId]
-  );
-  if (prods.length === 0) return null;
-  const prod = prods[0];
-
-  let locNum = locationId !== undefined && locationId !== null && Number.isFinite(Number(locationId)) && Number(locationId) > 0
-    ? Number(locationId)
-    : null;
-  let plRow = null;
-  if (locNum) {
-    const [plRows] = await conn.execute(
-      'SELECT id, location_id, track_stock, stock, stock_status FROM product_locations WHERE product_id = ? AND location_id = ? LIMIT 1 FOR UPDATE',
-      [productId, locNum]
-    );
-    if (plRows.length > 0) plRow = plRows[0];
-  } else {
-    const defLoc = await getDefaultLocationForBusiness(prod.business_id || businessId, conn);
-    if (defLoc && defLoc.id) {
-      const [plRows] = await conn.execute(
-        'SELECT id, location_id, track_stock, stock, stock_status FROM product_locations WHERE product_id = ? AND location_id = ? LIMIT 1 FOR UPDATE',
-        [productId, defLoc.id]
-      );
-      if (plRows.length > 0) {
-        plRow = plRows[0];
-        locNum = Number(plRow.location_id);
-      }
-    }
-    if (!plRow) {
-      const [anyRows] = await conn.execute(
-        'SELECT id, location_id, track_stock, stock, stock_status FROM product_locations WHERE product_id = ? ORDER BY location_id ASC LIMIT 1 FOR UPDATE',
-        [productId]
-      );
-      if (anyRows.length > 0) {
-        plRow = anyRows[0];
-        locNum = Number(plRow.location_id);
-      }
-    }
-  }
-
-  if (!plRow) return null;
-  const effTrack = Number(plRow.track_stock) === 1;
-  if (!effTrack) return null;
-
-  const prevStock = parseInt(plRow.stock, 10) || 0;
-  const prevStatus = plRow.stock_status || 'InStock';
-
-  const newStock = Math.max(0, prevStock - delta);
-  const newStockStatus = mode === 'restore'
-    ? (newStock > 0 ? (prevStatus === 'OutOfStock' ? 'InStock' : prevStatus) : prevStatus)
-    : (newStock === 0 ? 'OutOfStock' : (prevStatus === 'OutOfStock' ? 'InStock' : prevStatus));
-
-  await conn.execute(
-    'UPDATE product_locations SET stock = ?, stock_status = ?, updated_at = NOW() WHERE id = ?',
-    [newStock, newStockStatus, plRow.id]
-  );
-
-  await conn.execute(
-    `INSERT INTO stock_movements
-      (business_id, location_id, product_id, terminal_id, user_id, order_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      businessId,
-      locNum,
-      productId,
-      terminalId ?? null,
-      userId ?? null,
-      orderId ?? null,
-      changeType,
-      -delta,
-      prevStock,
-      newStock,
-      notes,
-    ]
-  );
-
-  return {
-    product_id: productId,
-    ...(locNum ? { location_id: locNum } : {}),
-    stock: newStock,
-    track_stock: true,
-    stock_status: newStockStatus,
-  };
+  const res = await stockService.applyTransactionalStockDelta(conn, {
+    businessId,
+    locationId,
+    items: [{ product_id: productId, variation_id: variationId, quantity: delta }],
+    orderId,
+    terminalId,
+    userId,
+    changeTypeSale: changeType || 'Sale',
+    notesPrefix: notes || 'Sold',
+    throwOnInsufficient: false,
+  });
+  return res.updatedStocks[0] || null;
 }
 
 /**
@@ -2543,42 +2472,21 @@ async function createOrder(req, res) {
     // Deduct stock for tracked products (or adjust delta for existing DineIn orders)
     const stockUpdatesToBroadcast = [];
     if (statusVal !== 'Cancelled') {
-      const newItemQuantities = new Map();
-      for (const item of normalizedItems) {
-        if (item.product_id) {
-          const sKey = `${item.product_id}:${item.variation_id || 0}`;
-          newItemQuantities.set(sKey, (newItemQuantities.get(sKey) || 0) + item.quantity);
-        }
-      }
-
-      const allStockKeys = new Set([...previousItemQuantities.keys(), ...newItemQuantities.keys()]);
-
-      for (const sKey of allStockKeys) {
-        const [pidStr, vidStr] = String(sKey).split(':');
-        const prodId = parseInt(pidStr, 10);
-        const varId = parseInt(vidStr, 10) || null;
-        const oldQty = previousItemQuantities.get(sKey) || 0;
-        const newQty = newItemQuantities.get(sKey) || 0;
-        const delta = newQty - oldQty; // >0 deduct stock, <0 restore stock
-
-        if (delta === 0) continue;
-
-        const stockUpdate = await applyOrderLocationStockDelta(conn, {
-          productId: prodId,
-          variationId: varId,
-          locationId: orderLocationId,
-          businessId,
-          delta,
-          orderId,
-          terminalId: termId,
-          userId,
-          changeType: delta > 0 ? 'Sale' : 'Restock',
-          notes: delta > 0 ? `Sold in Order #${finalOrderNum}` : `Item removed in Order #${finalOrderNum}`,
-          mode: delta > 0 ? 'deduct' : 'restore',
-        });
-        if (stockUpdate) {
-          stockUpdatesToBroadcast.push(stockUpdate);
-        }
+      const stockRes = await stockService.applyTransactionalStockDelta(conn, {
+        businessId,
+        locationId: orderLocationId,
+        items: normalizedItems,
+        previousQtyMap: previousItemQuantities,
+        orderId,
+        orderNumber: finalOrderNum,
+        terminalId: termId,
+        userId,
+        changeTypeSale: 'Sale',
+        changeTypeRestore: 'Restock',
+        throwOnInsufficient: true,
+      });
+      if (stockRes.updatedStocks.length > 0) {
+        stockUpdatesToBroadcast.push(...stockRes.updatedStocks);
       }
     }
 
@@ -2826,6 +2734,7 @@ async function createOrder(req, res) {
       commission_type: commissionResult?.commission_type ?? null,
       commission_percentage: commissionResult?.commission_percentage ?? null,
       commission_amount: commissionResult?.commission_amount ?? 0,
+      updated_stocks: stockUpdatesToBroadcast,
       order: {
         id: orderId,
         order_number: finalOrderNum,
@@ -2875,6 +2784,9 @@ async function createOrder(req, res) {
   } catch (error) {
     if (conn) {
       try { await conn.rollback(); } catch (_) { }
+    }
+    if (error instanceof stockService.InsufficientStockError) {
+      return res.status(error.statusCode || 409).json(error.toPayload());
     }
     console.error('createOrder error:', error);
     return res.status(500).json({
@@ -3280,11 +3192,63 @@ async function deleteOrderById(req, res) {
     conn = await db.getConnection();
     await conn.beginTransaction();
 
+    let resolvedDeleteLocId = order.location_id || req.locationId || null;
+    if (!resolvedDeleteLocId && order.table_id) {
+      try {
+        const [tblLocRows] = await conn.execute('SELECT location_id FROM tables WHERE id = ? LIMIT 1', [order.table_id]);
+        if (tblLocRows[0]?.location_id) resolvedDeleteLocId = tblLocRows[0].location_id;
+      } catch (_) {}
+    }
+
+    // Restore any active un-restored stock before permanently removing order
+    let updatedStocksOnDelete = [];
+    if (order.order_status !== 'Cancelled' && order.refund_status !== 'Fully Refunded') {
+      const [deleteItemRows] = await conn.execute(
+        `SELECT id AS order_item_id, product_id, variation_id, quantity,
+                COALESCE(refunded_quantity, 0) AS refunded_quantity,
+                COALESCE(restored_quantity, 0) AS restored_quantity
+         FROM order_items
+         WHERE order_id = ? AND product_id IS NOT NULL
+         FOR UPDATE`,
+        [orderId]
+      );
+      const restorableItems = [];
+      for (const it of deleteItemRows) {
+        const rem = Math.max(
+          0,
+          (parseInt(it.quantity, 10) || 0) -
+            (parseInt(it.refunded_quantity, 10) || 0) -
+            (parseInt(it.restored_quantity, 10) || 0)
+        );
+        if (rem > 0) {
+          restorableItems.push({
+            order_item_id: it.order_item_id,
+            product_id: it.product_id,
+            variation_id: it.variation_id || null,
+            quantity: rem,
+          });
+        }
+      }
+      if (restorableItems.length > 0 && resolvedDeleteLocId) {
+        updatedStocksOnDelete = await stockService.restoreOrderStock(conn, {
+          businessId: actualBusinessId,
+          locationId: resolvedDeleteLocId,
+          items: restorableItems,
+          orderId,
+          terminalId: order.terminal_id ?? null,
+          userId: req.user?.id ?? null,
+          changeType: 'Cancellation',
+          notes: `Restocked from Deleted Order #${order.order_number || orderId}`,
+          enforceOrderItemCap: true,
+        });
+      }
+    }
+
     // 1. Delete associated refund records (child table fk without cascade)
     await conn.execute('DELETE FROM order_refunds WHERE order_id = ?', [orderId]);
 
-    // 2. Delete stock movement logs linked to this order
-    await conn.execute('DELETE FROM stock_movements WHERE order_id = ?', [orderId]);
+    // 2. Detach stock movement audit rows from deleted order ID (preserve inventory history)
+    await conn.execute('UPDATE stock_movements SET order_id = NULL WHERE order_id = ?', [orderId]);
 
     // 3. Delete coupon details linked to this sale
     await conn.execute('DELETE FROM sales_coupon_details WHERE sale_id = ?', [orderId]);
@@ -3312,16 +3276,6 @@ async function deleteOrderById(req, res) {
       await conn.execute('DELETE FROM transactions WHERE id = ?', [orderId]);
     }
 
-    let resolvedDeleteLocId = order.location_id || req.locationId || null;
-    if (!resolvedDeleteLocId && order.table_id) {
-      try {
-        const [tblLocRows] = await conn.execute('SELECT location_id FROM tables WHERE id = ? LIMIT 1', [order.table_id]);
-        if (tblLocRows[0]?.location_id) resolvedDeleteLocId = tblLocRows[0].location_id;
-      } catch (_) {}
-    }
-
-    // 8. If DineIn table order, release table status to Available if no other active orders exist
-    let releasedTableOnDelete = false;
     if (order.table_id) {
       const [activeCheck] = await conn.execute(
         "SELECT COUNT(*) AS active_cnt FROM transactions WHERE table_id = ? AND id <> ? AND order_status IN ('Pending', 'KitchenIn')",
@@ -3406,6 +3360,7 @@ async function deleteOrderById(req, res) {
     return res.status(200).json({
       success: true,
       message: `Sale #${order.order_number || orderId} has been permanently deleted.`,
+      updated_stocks: updatedStocksOnDelete,
     });
   } catch (error) {
     if (conn) {
@@ -4122,35 +4077,48 @@ async function updateOrderStatus(req, res) {
       finalUpdateCustomerPoints = ptsCompletionRes.customerPoints;
     }
 
-    // Restore stock if transitioning to Cancelled
+    // Restore stock for non-deleted active items only on initial cancellation
     const stockUpdatesOnStatusChange = [];
     if (order_status === 'Cancelled' && orderRow.order_status !== 'Cancelled') {
       const [orderItemRows] = await conn.execute(
-        'SELECT product_id, COALESCE(variation_id, 0) AS variation_id, SUM(quantity) as total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id, COALESCE(variation_id, 0)',
+        `SELECT id AS order_item_id, product_id, variation_id, quantity,
+                COALESCE(refunded_quantity, 0) AS refunded_quantity,
+                COALESCE(restored_quantity, 0) AS restored_quantity
+         FROM order_items
+         WHERE order_id = ? AND product_id IS NOT NULL
+         FOR UPDATE`,
         [orderIdNum]
       );
+      const restorableItems = [];
       for (const item of orderItemRows) {
-        const prodId = item.product_id;
-        const varId = parseInt(item.variation_id, 10) || null;
-        const qtyToRestore = parseInt(item.total_qty, 10) || 0;
-        if (qtyToRestore <= 0) continue;
-
-        const stockUpdate = await applyOrderLocationStockDelta(conn, {
-          productId: prodId,
-          variationId: varId,
-          locationId: orderLocationId,
+        const qtyRemaining = Math.max(
+          0,
+          (parseInt(item.quantity, 10) || 0) -
+            (parseInt(item.refunded_quantity, 10) || 0) -
+            (parseInt(item.restored_quantity, 10) || 0)
+        );
+        if (qtyRemaining > 0) {
+          restorableItems.push({
+            order_item_id: item.order_item_id,
+            product_id: item.product_id,
+            variation_id: item.variation_id || null,
+            quantity: qtyRemaining,
+          });
+        }
+      }
+      if (restorableItems.length > 0) {
+        const restored = await stockService.restoreOrderStock(conn, {
           businessId: orderBusinessId,
-          delta: -qtyToRestore,
+          locationId: orderLocationId,
+          items: restorableItems,
           orderId: orderIdNum,
           terminalId: actingTermOnUpdate?.id ?? null,
           userId: req.user?.id ?? null,
           changeType: 'Cancellation',
           notes: `Restocked from Cancelled Order #${orderRow.order_number}`,
-          mode: 'restore',
+          enforceOrderItemCap: true,
         });
-        if (stockUpdate) {
-          stockUpdatesOnStatusChange.push(stockUpdate);
-        }
+        stockUpdatesOnStatusChange.push(...restored);
       }
     }
 
@@ -4459,6 +4427,7 @@ async function updateOrderStatus(req, res) {
       commission_type: responseCommissionType,
       commission_percentage: responseCommissionPct,
       commission_amount: responseCommissionAmt,
+      updated_stocks: stockUpdatesOnStatusChange,
     });
   } catch (error) {
     if (conn) {
@@ -5107,6 +5076,7 @@ async function getActiveOrderByTable(req, res) {
 
 // POST /api/orders/append-table/:tableId - Append items to existing active table order
 async function appendItemsToTableOrder(req, res) {
+  let appendConn = null;
   try {
     const { tableId } = req.params;
     const tId = parseInt(tableId, 10);
@@ -5273,9 +5243,25 @@ async function appendItemsToTableOrder(req, res) {
       });
     }
 
-    // Retrieve existing items
-    const [existingItems] = await db.execute(
-      'SELECT * FROM order_items WHERE order_id = ?',
+    appendConn = await db.getConnection();
+    await appendConn.beginTransaction();
+
+    // Lock open transaction row for consistency under concurrent appends
+    const [lockedOrdRows] = await appendConn.execute(
+      'SELECT * FROM transactions WHERE id = ? AND order_status IN (\'Pending\', \'KitchenIn\') LIMIT 1 FOR UPDATE',
+      [orderId]
+    );
+    if (lockedOrdRows.length === 0) {
+      await appendConn.rollback();
+      return res.status(409).json({
+        success: false,
+        message: 'Active table order is no longer open.',
+      });
+    }
+
+    // Retrieve existing items inside transaction
+    const [existingItems] = await appendConn.execute(
+      'SELECT * FROM order_items WHERE order_id = ? FOR UPDATE',
       [orderId]
     );
 
@@ -5299,18 +5285,35 @@ async function appendItemsToTableOrder(req, res) {
     });
 
     const appendModRes = await resolveOrderItemsWithModifiers(
-      db,
+      appendConn,
       bId,
       items,
       normalizedAppendItems,
       { isSmartOrder: false, locationId: orderLocationId }
     );
     if (!appendModRes.ok) {
+      await appendConn.rollback();
       return res.status(400).json({
         success: false,
         message: appendModRes.message,
       });
     }
+
+    // Atomically validate & deduct newly appended tracked items before mutating order_items
+    const appendStockRes = await stockService.applyTransactionalStockDelta(appendConn, {
+      businessId: bId,
+      locationId: orderLocationId,
+      items: normalizedAppendItems,
+      previousQtyMap: null,
+      orderId,
+      orderNumber: order.order_number,
+      terminalId: null,
+      userId: req.user?.id ?? null,
+      changeTypeSale: 'Sale',
+      notesPrefix: 'Added in Table Order',
+      throwOnInsufficient: true,
+    });
+    const appendUpdatedStocks = appendStockRes.updatedStocks || [];
 
     // Merge new items into existing items (matching price & variation so variants do not collide)
     for (const newItem of normalizedAppendItems) {
@@ -5333,11 +5336,11 @@ async function appendItemsToTableOrder(req, res) {
         const matched = existingItems[matchIndex];
         const newQty = matched.quantity + qty;
         const newTotal = round2(matched.price * newQty);
-        await db.execute(
+        await appendConn.execute(
           'UPDATE order_items SET quantity = ?, total = ? WHERE id = ?',
           [newQty, newTotal, matched.id]
         );
-        await db.execute(
+        await appendConn.execute(
           `UPDATE order_item_modifiers
                   SET total_quantity = quantity * ?,
                       total_price = ROUND(unit_price * quantity * ?, 2)
@@ -5347,7 +5350,7 @@ async function appendItemsToTableOrder(req, res) {
         existingItems[matchIndex].quantity = newQty;
         existingItems[matchIndex].total = newTotal;
       } else {
-        const [insertRes] = await db.execute(
+        const [insertRes] = await appendConn.execute(
           `INSERT INTO order_items
                  (order_id, business_id, location_id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json,
                   product_name, quantity, price, total, product_type, base_price, modifiers_total, combo_items_json)
@@ -5375,7 +5378,7 @@ async function appendItemsToTableOrder(req, res) {
           ]
         );
         await persistOrderItemModifiers(
-          db,
+          appendConn,
           orderId,
           insertRes.insertId,
           bId,
@@ -5556,7 +5559,7 @@ async function appendItemsToTableOrder(req, res) {
     }
     const paymentVal = resolvedAppendPayment.name;
 
-    await db.execute(
+    await appendConn.execute(
       `UPDATE transactions SET
         subtotal = ?,
         discount_amount = ?,
@@ -5621,14 +5624,26 @@ async function appendItemsToTableOrder(req, res) {
 
     for (let idx = 0; idx < existingItems.length && idx < appendItemBreakdowns.length; idx++) {
       const snap = appendItemBreakdowns[idx];
-      await db.execute(
+      await appendConn.execute(
         'UPDATE order_items SET tax_breakdown = ? WHERE id = ?',
         [JSON.stringify(snap), existingItems[idx].id]
       );
     }
 
-    // Keep table reserved and notify floor plan
-    await db.execute("UPDATE tables SET status = 'Reserved' WHERE id = ?", [tId]);
+    // Keep table reserved
+    await appendConn.execute("UPDATE tables SET status = 'Reserved' WHERE id = ?", [tId]);
+    await appendConn.commit();
+
+    if (appendUpdatedStocks.length > 0) {
+      try {
+        emitToBusiness(bId, 'stock.updated', {
+          business_id: bId,
+          location_id: orderLocationId,
+          updates: appendUpdatedStocks,
+        });
+      } catch (_) {}
+    }
+
     emitToBusiness(bId, 'table.updated', {
       business_id: bId,
       location_id: orderLocationId,
@@ -5715,11 +5730,20 @@ async function appendItemsToTableOrder(req, res) {
     return res.status(200).json({
       success: true,
       message: 'Items added to existing table order successfully.',
+      updated_stocks: appendUpdatedStocks,
       order: fullOrder,
     });
   } catch (error) {
+    if (appendConn) {
+      try { await appendConn.rollback(); } catch (_) {}
+    }
+    if (error instanceof stockService.InsufficientStockError) {
+      return res.status(error.statusCode || 409).json(error.toPayload());
+    }
     console.error('appendItemsToTableOrder error:', error);
     return res.status(500).json({ success: false, message: 'Failed to add items to table order.' });
+  } finally {
+    if (appendConn) appendConn.release();
   }
 }
 
@@ -6048,6 +6072,7 @@ async function processRefund(req, res) {
       `SELECT id, order_id, product_id, variation_id, variation_sku, variation_barcode, variation_label,
                   product_name, quantity,
                   COALESCE(refunded_quantity, 0) AS refunded_quantity,
+                  COALESCE(restored_quantity, 0) AS restored_quantity,
                   price, total, tax_breakdown,
                   COALESCE(refunded_tax_amount, 0) AS refunded_tax_amount,
                   refunded_tax_breakdown,
@@ -6077,7 +6102,8 @@ async function processRefund(req, res) {
       for (const it of dbItems) {
         const qty = parseInt(it.quantity, 10) || 0;
         const refQty = parseInt(it.refunded_quantity, 10) || 0;
-        const remaining = Math.max(0, qty - refQty);
+        const restoredQty = parseInt(it.restored_quantity, 10) || 0;
+        const remaining = Math.max(0, qty - refQty - restoredQty);
         if (remaining > 0) {
           itemsToRefund.push({
             orderItem: it,
@@ -6112,7 +6138,8 @@ async function processRefund(req, res) {
 
         const qty = parseInt(it.quantity, 10) || 0;
         const refQty = parseInt(it.refunded_quantity, 10) || 0;
-        const available = Math.max(0, qty - refQty);
+        const restoredQty = parseInt(it.restored_quantity, 10) || 0;
+        const available = Math.max(0, qty - refQty - restoredQty);
 
         if (reqQty > available) {
           await conn.rollback();
@@ -6522,27 +6549,31 @@ async function processRefund(req, res) {
     const stockUpdatesOnRefund = [];
 
     if (shouldRestock) {
+      const itemsToRestore = [];
       for (const { order_item_id, refund_quantity } of refundedLines) {
-        const itemRow = itemMap.get(order_item_id) || dbItems.find(it => it.id === order_item_id);
+        const itemRow = itemMap.get(order_item_id) || dbItems.find((it) => it.id === order_item_id);
         if (itemRow && itemRow.product_id && refund_quantity > 0) {
-          const prodId = itemRow.product_id;
-          const stockUpdate = await applyOrderLocationStockDelta(conn, {
-            productId: prodId,
-            variationId: itemRow.variation_id || null,
-            locationId: refundLocationId,
-            businessId,
-            delta: -refund_quantity,
-            orderId,
-            terminalId: termId,
-            userId,
-            changeType: 'Refund',
-            notes: `Restocked from Refund #${refundNumber}`,
-            mode: 'restore',
+          itemsToRestore.push({
+            order_item_id: itemRow.id,
+            product_id: itemRow.product_id,
+            variation_id: itemRow.variation_id || null,
+            quantity: refund_quantity,
           });
-          if (stockUpdate) {
-            stockUpdatesOnRefund.push(stockUpdate);
-          }
         }
+      }
+      if (itemsToRestore.length > 0) {
+        const restored = await stockService.restoreOrderStock(conn, {
+          businessId,
+          locationId: refundLocationId,
+          items: itemsToRestore,
+          orderId,
+          terminalId: termId,
+          userId,
+          changeType: 'Refund',
+          notes: `Restocked from Refund #${refundNumber}`,
+          enforceOrderItemCap: false, // `refunded_quantity` already updated above under item lock
+        });
+        stockUpdatesOnRefund.push(...restored);
       }
     }
 
@@ -6584,6 +6615,7 @@ async function processRefund(req, res) {
     return res.status(201).json({
       success: true,
       message: `${refund_type} refund processed successfully.`,
+      updated_stocks: stockUpdatesOnRefund,
       refund: {
         id: refundId,
         refund_number: refundNumber,

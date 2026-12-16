@@ -1144,7 +1144,6 @@ async function importValidatedExcelRows({
           const pid = Number(singleRes.insertId);
           const ovVals = {
             price: p.price,
-            stock: p.stock,
             track_stock: p.track_stock,
             label_printer_enabled: p.label_printer_enabled,
             stock_status: p.stock_status,
@@ -1166,6 +1165,16 @@ async function importValidatedExcelRows({
             p.location_ids.map((lid) => ({ location_id: lid, values: ovVals })),
             PRODUCT_OVERRIDE_COLS
           );
+          if (p.track_stock === 1) {
+            for (const lid of p.location_ids) {
+              await conn.execute(
+                `INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock)
+                 VALUES (?, ?, ?, NULL, ?)
+                 ON DUPLICATE KEY UPDATE stock = VALUES(stock), updated_at = NOW()`,
+                [businessId, lid, pid, Math.max(0, parseInt(p.stock, 10) || 0)]
+              );
+            }
+          }
           insertedIds.push(pid);
           runtimeCreatedEntries.push({ id: pid, locationIds: p.location_ids });
           if (p.track_stock === 1 && p.stock > 0) {
