@@ -268,8 +268,44 @@ async function upsertStock(req, res) {
   }
 }
 
+async function validateOfflineSyncStocks(req, res) {
+  try {
+    const businessId = getBusinessId(req);
+    const requestedLocId = resolveTargetLocationIdFromReq(req);
+    const locationId = await stockService.resolveStockLocationId(db, businessId, requestedLocId);
+
+    if (!businessId || !locationId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid business_id and location_id are required.',
+      });
+    }
+
+    const orders = Array.isArray(req.body?.orders) ? req.body.orders : [];
+    const result = await stockService.validateOfflineSyncBatchStocks(db, {
+      businessId,
+      locationId,
+      orders,
+    });
+
+    if (!result.success) {
+      return res.status(result.statusCode || 400).json(result);
+    }
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('validateOfflineSyncStocks error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to validate offline sync order stocks.',
+      error: error.message,
+    });
+  }
+}
+
 module.exports = {
   getStocks,
   validateStocks,
+  validateOfflineSyncStocks,
   upsertStock,
 };

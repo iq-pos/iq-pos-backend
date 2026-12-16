@@ -492,6 +492,21 @@ function renderTodaysReportPdf(doc, data, meta) {
     });
   }
 
+  const productBasedTaxVal = Number(
+    z.product_based_tax !== undefined
+      ? z.product_based_tax
+      : (sum.product_based_tax !== undefined
+          ? sum.product_based_tax
+          : taxBk
+              .filter((t) => t && t.tax_source === 'product_wise')
+              .reduce((s, t) => s + (Number(t.tax_amount) || 0), 0))
+  ) || 0;
+  zRows.push({
+    item: 'Product Based Tax',
+    val: fmtMoney(productBasedTaxVal),
+    __colors: { val: '#047857' },
+  });
+
   zRows.push({
     item: 'Round Off Adjustment',
     val: fmtMoney(z.round_off),

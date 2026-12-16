@@ -118,7 +118,7 @@ function createRunner() {
         });
         return [{ insertId: id }];
       }
-      if (s.startsWith('SELECT id, product_id, product_name, quantity')) {
+      if (s.startsWith('SELECT ') && s.includes(' FROM order_items WHERE order_id = ?')) {
         const [oId] = params;
         return [mem.orderItems.filter((it) => Number(it.order_id) === Number(oId))];
       }
@@ -321,10 +321,47 @@ function setupMockModules() {
   };
   require.cache[resolve('utils/taxHelper')] = {
     exports: {
+      ACTIVE_TAX_GROUP_KEY: 'active_tax_group_id',
+      PRODUCT_BASED_TAX_ENABLED_KEY: 'product_based_tax_enabled',
       getBusinessTaxConfig: async () => ({
         fallbackTaxPercentage: 5,
         activeTaxGroup: null,
       }),
+      deriveLocationTaxMode: () => 'overall',
+      isProductTaxModuleAllowed: () => false,
+      getProductTaxFeatureState: async () => ({
+        product_based_tax_enabled: false,
+        product_based_tax_allowed: false,
+        tax_mode: 'overall',
+      }),
+      fetchTaxesForBusiness: async () => [],
+      fetchTaxGroupsForBusiness: async () => [],
+      setBusinessActiveTaxGroup: async () => {},
+      parseBoolSettingFlag: (v, fallback = false) => {
+        if (v === undefined || v === null) return fallback;
+        if (typeof v === 'boolean') return v;
+        if (typeof v === 'number') return v !== 0;
+        const s = String(v).trim().toLowerCase();
+        if (['true', '1', 'yes', 'on'].includes(s)) return true;
+        if (['false', '0', 'no', 'off'].includes(s)) return false;
+        return fallback;
+      },
+      parseJsonField: (raw, fallback = null) => {
+        if (raw === undefined || raw === null || raw === '') return fallback;
+        if (typeof raw === 'object') return raw;
+        try { return JSON.parse(String(raw)); } catch (_) { return fallback; }
+      },
+      roundPct: (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100,
+      enrichItemsWithProductTax: async (_conn, _biz, _locId, items) => ({
+        items: Array.isArray(items) ? items : [],
+      }),
+    },
+  };
+  require.cache[resolve('services/stockService')] = {
+    exports: {
+      applyTransactionalStockDelta: async () => ({ stockShortages: [] }),
+      restoreOrderStock: async () => ({ restored: [] }),
+      InsufficientStockError: class InsufficientStockError extends Error {},
     },
   };
   require.cache[resolve('utils/roundOffCalculator')] = {

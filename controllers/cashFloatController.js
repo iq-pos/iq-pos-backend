@@ -609,6 +609,7 @@ function computeZReportRevenueFromOrders(orderRows = [], options = {}) {
   let revCredits = 0;
   let revPoints = 0;
   let revGst = 0;
+  let revProductBasedTax = 0;
   let revRoundUp = 0;
   let revRoundDown = 0;
   const taxBucket = new Map();
@@ -693,6 +694,9 @@ function computeZReportRevenueFromOrders(orderRows = [], options = {}) {
           const tk = taxComponentKey(tItem);
           const remComp = round2(Math.max(0, (Number(tItem.tax_amount) || 0) - (refByKey.get(tk) || 0)));
           if (remComp <= 0) continue;
+          if (tItem.tax_source === 'product_wise') {
+            revProductBasedTax = round2(revProductBasedTax + remComp);
+          }
           const displayKey = `${String(tItem.name || 'Tax').trim().toLowerCase()}:${Number(tItem.percentage) || 0}`;
           if (!taxBucket.has(displayKey)) {
             taxBucket.set(displayKey, {
@@ -701,6 +705,7 @@ function computeZReportRevenueFromOrders(orderRows = [], options = {}) {
               percentage: Number(tItem.percentage) || 0,
               tax_amount: 0,
               is_default: Boolean(tItem.is_default),
+              ...(tItem.tax_source ? { tax_source: tItem.tax_source } : {}),
             });
           }
           const entry = taxBucket.get(displayKey);
@@ -887,6 +892,7 @@ function computeZReportRevenueFromOrders(orderRows = [], options = {}) {
     credits: revCredits,
     points: revPoints,
     gst: revGst,
+    product_based_tax: revProductBasedTax,
     tax_breakdown: taxBreakdown,
     net_sales: revNetSales,
     round_off: revRoundOff,
@@ -911,6 +917,7 @@ function mergeZReportRevenues(revenues = []) {
   let credits = 0;
   let points = 0;
   let gst = 0;
+  let productBasedTax = 0;
   let roundUp = 0;
   let roundDown = 0;
   const discountBucket = new Map();
@@ -937,6 +944,14 @@ function mergeZReportRevenues(revenues = []) {
     credits = round2(credits + round2(rev.credits || rev.total_credits_sales || 0));
     points = round2(points + round2(rev.points || rev.total_points_sales || 0));
     gst = round2(gst + round2(rev.gst));
+    if (rev.product_based_tax !== undefined && rev.product_based_tax !== null) {
+      productBasedTax = round2(productBasedTax + round2(rev.product_based_tax));
+    } else if (Array.isArray(rev.tax_breakdown)) {
+      const pwFromTb = rev.tax_breakdown
+        .filter((tb) => tb && tb.tax_source === 'product_wise')
+        .reduce((s, tb) => s + round2(tb.tax_amount), 0);
+      productBasedTax = round2(productBasedTax + pwFromTb);
+    }
     roundUp = round2(roundUp + round2(rev.round_up));
     roundDown = round2(roundDown + round2(rev.round_down));
     const cb = rev.coupon_breakdown || {};
@@ -956,6 +971,7 @@ function mergeZReportRevenues(revenues = []) {
           percentage: tPct,
           tax_amount: 0,
           is_default: Boolean(tb.is_default),
+          ...(tb.tax_source ? { tax_source: tb.tax_source } : {}),
         });
       }
       const ex = taxBucket.get(key);
@@ -990,6 +1006,7 @@ function mergeZReportRevenues(revenues = []) {
     credits,
     points,
     gst,
+    product_based_tax: productBasedTax,
     tax_breakdown: mergedTaxBreakdown,
     net_sales: netSales,
     round_off: roundOff,
@@ -2567,6 +2584,7 @@ async function getDailyConsolidated(req, res) {
         round_up: dailyZRevenue.round_up,
         round_down: dailyZRevenue.round_down,
         total_collection: dailyZRevenue.total_collection,
+        product_based_tax: dailyZRevenue.product_based_tax,
         z_report_revenue: dailyZRevenue,
       },
       shifts,
@@ -2774,6 +2792,7 @@ async function getTerminalShiftReport(req, res) {
           round_up: mergedZRevenue.round_up,
           round_down: mergedZRevenue.round_down,
           total_collection: mergedZRevenue.total_collection,
+          product_based_tax: mergedZRevenue.product_based_tax,
           z_report_revenue: mergedZRevenue,
           expected_cash: expectedCash,
           payment_breakdown: mergedBreakdown,

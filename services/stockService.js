@@ -979,6 +979,208 @@ async function upsertStockRecord(
   };
 }
 
+/**
+ * Per-order stock availability validation for Offline -> Online batch sync.
+ * - Validates newly kitchened-in Offline products, Quick Sale products, and newly added
+ *   products (`offline_added_items` / `validation_items`), while excluding already online
+ *   kitchened-in `base_items` for open Dine-In orders (`server_order_id > 0`).
+ * - Evaluates each order individually in sequence: valid orders decrement an in-memory
+ *   working stock copy so cumulative counts across 300+ orders are respected without letting
+ *   any single out-of-stock order block subsequent valid orders.
+ */
+async function validateOfflineSyncBatchStocks(
+  runner = db,
+  { businessId, locationId = null, orders = [] } = {}
+) {
+  const bId = businessId ? String(businessId).trim() : '';
+  const defaultLocId = await resolveStockLocationId(runner, bId, locationId);
+  if (!bId || !defaultLocId) {
+    return {
+      success: false,
+      statusCode: 400,
+      message: 'Valid business_id and location_id are required.',
+      valid_count: 0,
+      invalid_count: 0,
+      results: [],
+    };
+  }
+
+  const list = Array.isArray(orders) ? orders : [];
+  if (list.length === 0) {
+    return {
+      success: true,
+      location_id: defaultLocId,
+      valid_count: 0,
+      invalid_count: 0,
+      results: [],
+    };
+  }
+
+  const normalizeItemsToValidate = async (ord) => {
+    const status = String(ord?.order_status || '').trim();
+    if (status === 'Cancelled' || status === 'Canceled') return [];
+
+    if (Array.isArray(ord?.validation_items)) {
+      return ord.validation_items;
+    }
+
+    const serverOrderId = parseInt(ord?.server_order_id ?? ord?.base_server_order_id ?? 0, 10) || 0;
+    const rawItems = Array.isArray(ord?.items) ? ord.items : [];
+    const addedItems = Array.isArray(ord?.offline_added_items) ? ord.offline_added_items : null;
+    if (serverOrderId > 0) {
+      if (addedItems !== null) {
+        return addedItems;
+      }
+      if (Array.isArray(ord?.base_items)) {
+        const baseCounts = aggregateRequestedItems(ord.base_items);
+        const curCounts = aggregateRequestedItems(rawItems);
+        const delta = [];
+        for (const [k, curQty] of curCounts.entries()) {
+          const prevQty = baseCounts.get(k) || 0;
+          if (curQty > prevQty) {
+            const { productId, variationId } = parseStockTargetKey(k);
+            delta.push({
+              product_id: productId,
+              variation_id: variationId,
+              quantity: curQty - prevQty,
+            });
+          }
+        }
+        return delta;
+      }
+      // Fallback for callers that didn't include base_items / offline_added_items:
+      // exclude items already saved on the existing server order.
+      const [srvRows] = await runner.execute(
+        'SELECT product_id, variation_id, quantity FROM order_items WHERE order_id = ?',
+        [serverOrderId]
+      );
+      const srvCounts = aggregateRequestedItems(srvRows);
+      const curCounts = aggregateRequestedItems(rawItems);
+      const delta = [];
+      for (const [k, curQty] of curCounts.entries()) {
+        const prevQty = srvCounts.get(k) || 0;
+        if (curQty > prevQty) {
+          const { productId, variationId } = parseStockTargetKey(k);
+          delta.push({
+            product_id: productId,
+            variation_id: variationId,
+            quantity: curQty - prevQty,
+          });
+        }
+      }
+      return delta;
+    }
+
+    return rawItems;
+  };
+
+  // Cache live tracked stocks per location (one fast query batch per location).
+  const stockStateByLoc = new Map();
+  const loadLocStocks = async (locId) => {
+    if (stockStateByLoc.has(locId)) return stockStateByLoc.get(locId);
+    const data = await getStocksForLocation(runner, { businessId: bId, locationId: locId });
+    const rowByKey = new Map();
+    const remainingByKey = new Map();
+    const stockRows = Array.isArray(data?.stocks)
+      ? data.stocks
+      : (Array.isArray(data?.items) ? data.items : []);
+    for (const r of stockRows) {
+      const key = stockTargetKey(r.product_id, r.variation_id);
+      rowByKey.set(key, r);
+      if (r.track_stock) {
+        remainingByKey.set(key, Number(r.stock || 0));
+      }
+    }
+    const state = { rowByKey, remainingByKey };
+    stockStateByLoc.set(locId, state);
+    return state;
+  };
+
+  const results = [];
+  let validCount = 0;
+  let invalidCount = 0;
+
+  for (const ord of list) {
+    const uuid = String(ord?.client_order_uuid || '').trim();
+    const orderLocId = parseInt(ord?.location_id ?? 0, 10) || defaultLocId;
+    const rawItemsForStock = await normalizeItemsToValidate(ord);
+    const reqMap = aggregateRequestedItems(rawItemsForStock);
+
+    if (reqMap.size === 0) {
+      validCount++;
+      results.push({
+        client_order_uuid: uuid || null,
+        valid: true,
+        status: 'valid',
+        insufficient_items: [],
+      });
+      continue;
+    }
+
+    const locState = await loadLocStocks(orderLocId);
+    const insufficientItems = [];
+    const trackedDeductions = [];
+
+    for (const [key, reqQty] of reqMap.entries()) {
+      const stockRow = locState.rowByKey.get(key);
+      if (!stockRow || !stockRow.track_stock) {
+        continue;
+      }
+      const { productId, variationId } = parseStockTargetKey(key);
+      const availableStock = Math.max(0, Number(locState.remainingByKey.get(key) ?? 0));
+      if (availableStock <= 0 || reqQty > availableStock) {
+        insufficientItems.push({
+          product_id: productId,
+          variation_id: variationId || null,
+          product_name: stockRow.product_name || 'Product',
+          variation_label: stockRow.variation_label || null,
+          sku: stockRow.sku || null,
+          requested_stock: reqQty,
+          available_stock: availableStock,
+          reason: availableStock <= 0 ? 'OUT_OF_STOCK' : 'INSUFFICIENT_STOCK',
+        });
+      } else {
+        trackedDeductions.push({ key, quantity: reqQty });
+      }
+    }
+
+    if (insufficientItems.length > 0) {
+      invalidCount++;
+      results.push({
+        client_order_uuid: uuid || null,
+        valid: false,
+        status: 'out_of_stock',
+        insufficient_items: insufficientItems,
+        message: 'Out of Stock – Please Update Order',
+      });
+    } else {
+      // Reserve from remaining working inventory so subsequent valid orders accurately
+      // see remaining stock without letting invalid orders block them.
+      for (const d of trackedDeductions) {
+        locState.remainingByKey.set(
+          d.key,
+          Math.max(0, (locState.remainingByKey.get(d.key) ?? 0) - d.quantity)
+        );
+      }
+      validCount++;
+      results.push({
+        client_order_uuid: uuid || null,
+        valid: true,
+        status: 'valid',
+        insufficient_items: [],
+      });
+    }
+  }
+
+  return {
+    success: true,
+    location_id: defaultLocId,
+    valid_count: validCount,
+    invalid_count: invalidCount,
+    results,
+  };
+}
+
 module.exports = {
   InsufficientStockError,
   normalizeVariationId,
@@ -991,6 +1193,7 @@ module.exports = {
   resolveStockLocationId,
   resolveTrackStockConfigs,
   validateStockAvailability,
+  validateOfflineSyncBatchStocks,
   applyTransactionalStockDelta,
   restoreOrderStock,
   getStocksForLocation,

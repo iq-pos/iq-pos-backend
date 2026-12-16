@@ -1854,6 +1854,7 @@ async function buildTodaysProductModifierBreakdown(
       coupons: roundMoney(zReportRevenue.coupons || 0),
       net_sales_excl_tax: roundMoney(zReportRevenue.net_sales || 0),
       gst: roundMoney(zReportRevenue.gst || 0),
+      product_based_tax: roundMoney(zReportRevenue.product_based_tax || 0),
       tax_breakdown: Array.isArray(zReportRevenue.tax_breakdown) ? zReportRevenue.tax_breakdown : [],
       round_off: roundMoney(zReportRevenue.round_off || 0),
       final_total_collection: roundMoney(zReportRevenue.total_collection || 0),

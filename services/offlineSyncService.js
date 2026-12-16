@@ -237,16 +237,292 @@ async function findServerOrderForOfflineSync(conn, businessId, rawOrder, { typeV
   return null;
 }
 
+function normalizeSyncItemPrice(rawPrice, rawQty, rawTotal) {
+  const p = parseFloat(rawPrice);
+  if (Number.isFinite(p) && p >= 0) return round2(p);
+  const q = Math.max(1, parseInt(rawQty ?? 1, 10) || 1);
+  const t = parseFloat(rawTotal);
+  if (Number.isFinite(t) && t > 0) return round2(t / q);
+  return 0;
+}
+
+function canonicalSyncModifierSig(item = {}) {
+  const rawMods = Array.isArray(item.modifiers)
+    ? item.modifiers
+    : (Array.isArray(item.resolved_modifiers) ? item.resolved_modifiers : []);
+  if (rawMods.length > 0) {
+    const parts = rawMods
+      .filter((m) => m && typeof m === 'object')
+      .map((m) => {
+        const incPid = parseInt(m.included_product_id ?? m.includedProductId ?? 0, 10) || 0;
+        const incName = String(m.included_product_name ?? m.includedProductName ?? '').trim().toLowerCase();
+        const modId = parseInt(m.modifier_id ?? m.modifierId ?? 0, 10) || 0;
+        const modName = String(m.modifier_name ?? m.modifierName ?? m.name ?? '').trim().toLowerCase();
+        const perUnitQty = parseInt(m.per_unit_quantity ?? m.quantity ?? 1, 10) || 1;
+        const unitPrice = round2(parseFloat(m.unit_price ?? m.unitPrice ?? m.price ?? 0) || 0).toFixed(2);
+        return `${incPid}:${incName}:${modId}:${modName}:${perUnitQty}:${unitPrice}`;
+      })
+      .sort();
+    if (parts.length > 0) return parts.join(',');
+  }
+  const nameLines = String(item.product_name || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .slice(1)
+    .map((l) => l.trim().toLowerCase())
+    .filter(Boolean)
+    .sort();
+  return nameLines.join(',');
+}
+
+function canonicalSyncComboSig(item = {}) {
+  const rawCombo = Array.isArray(item.combo_selections)
+    ? item.combo_selections
+    : (Array.isArray(item.combo_items)
+      ? item.combo_items
+      : parseJsonField(item.combo_items_json, []));
+  if (!Array.isArray(rawCombo) || rawCombo.length === 0) return '';
+  return rawCombo
+    .map((c) => {
+      if (!c || typeof c !== 'object') return '';
+      const cid = parseInt(c.included_product_id ?? c.product_id ?? c.id ?? 0, 10) || 0;
+      const cname = String(c.name ?? c.included_product_name ?? '').trim().toLowerCase();
+      return cid > 0 ? String(cid) : cname;
+    })
+    .filter(Boolean)
+    .sort()
+    .join(',');
+}
+
+function canonicalSyncItemKey(item = {}) {
+  const pid = parseInt(item.product_id ?? 0, 10) || 0;
+  const vid = parseInt(item.variation_id ?? 0, 10) || 0;
+  const priceStr = normalizeSyncItemPrice(item.price, item.quantity, item.total).toFixed(2);
+  const modSig = canonicalSyncModifierSig(item);
+  const comboSig = canonicalSyncComboSig(item);
+  if (pid > 0) {
+    return `${pid}|v:${vid}|p:${priceStr}|m:${modSig}|c:${comboSig}`;
+  }
+  const baseName = String(item.product_name || '').split('\n')[0].trim().toLowerCase();
+  return `n:${baseName}|v:${vid}|p:${priceStr}|m:${modSig}|c:${comboSig}`;
+}
+
+function normalizeItemCanonicalCountMap(items = []) {
+  const counts = new Map();
+  for (const it of items || []) {
+    if (!it || typeof it !== 'object') continue;
+    const qty = Math.max(0, parseInt(it.quantity ?? 1, 10) || 0);
+    if (qty <= 0) continue;
+    const key = canonicalSyncItemKey(it);
+    counts.set(key, (counts.get(key) || 0) + qty);
+  }
+  return counts;
+}
+
+function mergeNonConflictingServerAndOfflineItems({
+  serverItemRows = [],
+  baseItems = null,
+  rawItems = [],
+  offlineAddedItems = [],
+}) {
+  const baseList = Array.isArray(baseItems) ? baseItems : null;
+  const rawList = Array.isArray(rawItems) ? rawItems : [];
+  const explicitAdded = Array.isArray(offlineAddedItems) ? offlineAddedItems : [];
+
+  // Determine the true net-added offline delta without duplicating existing server items.
+  const addedQueue = [];
+  if (baseList && rawList.length > 0) {
+    const baseCounts = normalizeItemCanonicalCountMap(baseList);
+    const rawTotalQty = rawList.reduce((s, it) => s + Math.max(0, parseInt(it?.quantity ?? 1, 10) || 0), 0);
+    const baseTotalQty = baseList.reduce((s, it) => s + Math.max(0, parseInt(it?.quantity ?? 1, 10) || 0), 0);
+    const rawHasDelta = rawTotalQty > baseTotalQty || !areItemMapsEqual(normalizeItemCanonicalCountMap(rawList), baseCounts);
+    if (rawHasDelta) {
+      const consumedBase = new Map(baseCounts);
+      for (const raw of rawList) {
+        if (!raw || typeof raw !== 'object') continue;
+        const qty = Math.max(0, parseInt(raw.quantity ?? 1, 10) || 0);
+        if (qty <= 0) continue;
+        const key = canonicalSyncItemKey(raw);
+        const remBase = consumedBase.get(key) || 0;
+        if (remBase >= qty) {
+          consumedBase.set(key, remBase - qty);
+        } else {
+          const netQty = qty - remBase;
+          consumedBase.set(key, 0);
+          addedQueue.push({ ...raw, quantity: netQty });
+        }
+      }
+    } else if (explicitAdded.length > 0) {
+      for (const add of explicitAdded) {
+        if (!add || typeof add !== 'object') continue;
+        const qty = Math.max(0, parseInt(add.quantity ?? 1, 10) || 0);
+        if (qty > 0) addedQueue.push({ ...add, quantity: qty });
+      }
+    }
+  } else if (explicitAdded.length > 0) {
+    for (const add of explicitAdded) {
+      if (!add || typeof add !== 'object') continue;
+      const qty = Math.max(0, parseInt(add.quantity ?? 1, 10) || 0);
+      if (qty > 0) addedQueue.push({ ...add, quantity: qty });
+    }
+  }
+
+  // Start with existing server items (preserving their database IDs and snapshots)
+  const mergedEntries = serverItemRows.map((row) => ({
+    ...row,
+    existing_order_item_id: row.id,
+    original_quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
+    quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
+    price: normalizeSyncItemPrice(row.price, row.quantity, row.total),
+    _qty_incremented: false,
+  }));
+
+  const indexByKey = new Map();
+  for (let i = 0; i < mergedEntries.length; i++) {
+    const key = canonicalSyncItemKey(mergedEntries[i]);
+    if (!indexByKey.has(key)) indexByKey.set(key, i);
+  }
+
+  for (const add of addedQueue) {
+    const qty = Math.max(0, parseInt(add.quantity ?? 1, 10) || 0);
+    if (qty <= 0) continue;
+    const key = canonicalSyncItemKey(add);
+    if (indexByKey.has(key)) {
+      const targetIdx = indexByKey.get(key);
+      mergedEntries[targetIdx].quantity += qty;
+      mergedEntries[targetIdx]._qty_incremented = true;
+    } else {
+      const newEntry = {
+        ...add,
+        existing_order_item_id: null,
+        original_quantity: 0,
+        quantity: qty,
+        _qty_incremented: false,
+      };
+      indexByKey.set(key, mergedEntries.length);
+      mergedEntries.push(newEntry);
+    }
+  }
+
+  return {
+    effectiveMergedInput: mergedEntries,
+    deltaItems: addedQueue,
+  };
+}
+
+function buildOmittedChangesSummary({
+  rawOrder = {},
+  serverOrder = {},
+  serverItems = [],
+  rawItems = [],
+  offlineAddedItems = [],
+  targetStatus = '',
+}) {
+  const addedList = Array.isArray(offlineAddedItems) && offlineAddedItems.length > 0
+    ? offlineAddedItems
+    : (Array.isArray(rawOrder.base_items)
+      ? (() => {
+          const baseMap = normalizeItemCanonicalCountMap(rawOrder.base_items);
+          const out = [];
+          for (const it of rawItems || []) {
+            if (!it || typeof it !== 'object') continue;
+            const qty = Math.max(0, parseInt(it.quantity ?? 1, 10) || 0);
+            if (qty <= 0) continue;
+            const key = canonicalSyncItemKey(it);
+            const rem = baseMap.get(key) || 0;
+            if (rem >= qty) {
+              baseMap.set(key, rem - qty);
+            } else {
+              baseMap.set(key, 0);
+              out.push({
+                product_id: it.product_id ?? null,
+                product_name: it.product_name || 'Item',
+                quantity: qty - rem,
+                price: normalizeSyncItemPrice(it.price, it.quantity, it.total),
+              });
+            }
+          }
+          return out;
+        })()
+      : []);
+
+  return {
+    added_items: addedList.map((it) => ({
+      product_id: it.product_id ?? null,
+      product_name: String(it.product_name || 'Item'),
+      quantity: Math.max(1, parseInt(it.quantity ?? 1, 10) || 1),
+      price: normalizeSyncItemPrice(it.price, it.quantity, it.total),
+    })),
+    target_order_status: targetStatus || String(rawOrder.order_status || ''),
+    offline_discount_type: rawOrder.discount_type || 'none',
+    offline_discount_value: round2(rawOrder.discount_value || 0),
+    offline_discount_amount: round2(rawOrder.discount_amount || 0),
+    offline_grand_total: round2(rawOrder.payable_amount ?? rawOrder.grand_total ?? 0),
+    server_order_status: String(serverOrder.order_status || ''),
+    server_grand_total: round2(serverOrder.payable_amount ?? serverOrder.grand_total ?? 0),
+    server_items_count: Array.isArray(serverItems) ? serverItems.length : 0,
+  };
+}
+
 function detectSubTerminalModification({ rawOrder, serverOrder, serverItems, incomingTermId }) {
   const serverStatus = String(serverOrder.order_status || '').trim();
-  if (serverStatus === 'Cancelled' || serverStatus === 'Canceled') {
-    return { modified: true, reason: `Order ${serverOrder.order_number} was cancelled online.` };
+  const incomingUuid = String(rawOrder.client_order_uuid || '').trim();
+  const serverUuid = String(serverOrder.client_order_uuid || '').trim();
+  const isSameOfflineUuid = Boolean(incomingUuid && serverUuid && incomingUuid === serverUuid);
+
+  if (serverStatus === 'Completed' && !isSameOfflineUuid) {
+    return {
+      modified: true,
+      closed: true,
+      conflictType: 'order_closed',
+      reason: `Order ${serverOrder.order_number} is already closed (${serverStatus}) online. Further offline changes were omitted.`,
+    };
+  }
+  if ((serverStatus === 'Cancelled' || serverStatus === 'Canceled') && !isSameOfflineUuid) {
+    return {
+      modified: true,
+      closed: true,
+      conflictType: 'order_closed',
+      reason: `Order ${serverOrder.order_number} was cancelled online and is already closed.`,
+    };
   }
 
   const baseRev = parseInt(rawOrder.base_revision_number ?? rawOrder.revision_number ?? 0, 10);
   const serverRev = parseInt(serverOrder.revision_number ?? 1, 10) || 1;
   if (Number.isFinite(baseRev) && baseRev > 0 && serverRev !== baseRev) {
-    return { modified: true, reason: `Order ${serverOrder.order_number} revision updated online (${baseRev} → ${serverRev}).` };
+    return {
+      modified: true,
+      closed: false,
+      conflictType: 'subterminal_modified',
+      reason: `Order ${serverOrder.order_number} revision updated online (${baseRev} → ${serverRev}).`,
+    };
+  }
+
+  if (Array.isArray(rawOrder.base_items) && Array.isArray(serverItems)) {
+    const baseItemCounts = normalizeItemCanonicalCountMap(rawOrder.base_items);
+    const serverItemCounts = normalizeItemCanonicalCountMap(serverItems);
+    if (!areItemMapsEqual(baseItemCounts, serverItemCounts)) {
+      return {
+        modified: true,
+        closed: false,
+        conflictType: 'subterminal_modified',
+        reason: `Order ${serverOrder.order_number} items were modified online while Primary POS was offline.`,
+      };
+    }
+  }
+
+  if (rawOrder.base_subtotal !== undefined && rawOrder.base_subtotal !== null) {
+    const baseSub = round2(rawOrder.base_subtotal);
+    const serverSub = round2(serverOrder.subtotal);
+    if (Math.abs(baseSub - serverSub) > 0.05) {
+      return {
+        modified: true,
+        closed: false,
+        conflictType: 'subterminal_modified',
+        reason: `Order ${serverOrder.order_number} totals were modified online while Primary POS was offline.`,
+      };
+    }
   }
 
   const serverLastTerm = serverOrder.last_terminal_id != null
@@ -331,7 +607,7 @@ async function findExistingByClientUuid(runner, businessId, clientOrderUuid) {
  * Processes one offline order inside an isolated DB transaction so individual
  * table conflicts or validation issues never roll back other orders in the chunk.
  */
-async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc, referenceNowMs, shiftIdMap }) {
+async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc, referenceNowMs, shiftIdMap, validateStock = false }) {
   const clientOrderUuid = String(rawOrder?.client_order_uuid || '').trim();
   if (!clientOrderUuid) {
     return { client_order_uuid: null, status: 'failed', kds_persisted: false, error: 'client_order_uuid is required.' };
@@ -395,7 +671,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         locationId: exLocId,
         tableId: exRow.table_id,
         tableName: exRow.table_name,
-        customerName: null,
+        customerName: exRow.customer_name || null,
         notes: exRow.notes || rawOrderNotes,
         items: [],
         newlyVoidItems,
@@ -432,9 +708,40 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       const serverRow = matchedServer.row;
       const sourceTable = matchedServer.table;
       const [serverItemRows] = await conn.execute(
-        'SELECT id, product_id, variation_id, product_name, quantity, COALESCE(refunded_quantity, 0) AS refunded_quantity, COALESCE(restored_quantity, 0) AS restored_quantity, price, total, notes, product_type, base_price, modifiers_total, combo_items_json FROM order_items WHERE order_id = ? ORDER BY id ASC',
+        'SELECT id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json, product_name, quantity, COALESCE(refunded_quantity, 0) AS refunded_quantity, COALESCE(restored_quantity, 0) AS restored_quantity, price, total, tax_breakdown, notes, product_type, base_price, modifiers_total, combo_items_json FROM order_items WHERE order_id = ? ORDER BY id ASC',
         [serverRow.id]
       );
+      if (serverItemRows.length > 0) {
+        const srvItemIds = serverItemRows.map((r) => Number(r.id)).filter((id) => Number.isFinite(id) && id > 0);
+        if (srvItemIds.length > 0) {
+          const sph = srvItemIds.map(() => '?').join(', ');
+          const [srvMods] = await conn.execute(
+            `SELECT * FROM order_item_modifiers WHERE order_item_id IN (${sph}) ORDER BY id ASC`,
+            srvItemIds
+          );
+          const modsBySrvItem = new Map();
+          for (const m of srvMods) {
+            const oid = Number(m.order_item_id);
+            if (!modsBySrvItem.has(oid)) modsBySrvItem.set(oid, []);
+            modsBySrvItem.get(oid).push({
+              parent_product_id: m.parent_product_id != null ? Number(m.parent_product_id) : null,
+              included_product_id: m.included_product_id != null ? Number(m.included_product_id) : null,
+              included_product_name: m.included_product_name || null,
+              included_product_price: m.included_product_price != null ? round2(m.included_product_price) : null,
+              modifier_set_id: m.modifier_set_id != null ? Number(m.modifier_set_id) : null,
+              modifier_set_name: m.modifier_set_name || null,
+              modifier_id: m.modifier_id != null ? Number(m.modifier_id) : null,
+              modifier_name: m.modifier_name,
+              unit_price: round2(m.unit_price || 0),
+              per_unit_quantity: parseInt(m.per_unit_quantity ?? 1, 10) || 1,
+              quantity: parseInt(m.per_unit_quantity ?? 1, 10) || 1,
+            });
+          }
+          for (const row of serverItemRows) {
+            row.modifiers = modsBySrvItem.get(Number(row.id)) || [];
+          }
+        }
+      }
       const conflictCheck = detectSubTerminalModification({
         rawOrder,
         serverOrder: serverRow,
@@ -443,10 +750,20 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       });
 
       if (conflictCheck.modified) {
+        const omittedSummary = buildOmittedChangesSummary({
+          rawOrder,
+          serverOrder: serverRow,
+          serverItems: serverItemRows,
+          rawItems,
+          offlineAddedItems,
+          targetStatus: statusVal,
+        });
         await conn.rollback();
         return {
           client_order_uuid: clientOrderUuid,
-          status: 'omitted_subterminal_modified',
+          status: conflictCheck.closed ? 'omitted_order_closed' : 'omitted_subterminal_modified',
+          conflict_type: conflictCheck.conflictType || (conflictCheck.closed ? 'order_closed' : 'subterminal_modified'),
+          order_closed: Boolean(conflictCheck.closed),
           server_order_id: serverRow.id,
           order_number: serverRow.order_number,
           table_id: serverRow.table_id ?? tId,
@@ -454,14 +771,53 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           occupied_by_order: serverRow.order_number,
           kds_persisted: false,
           error: conflictCheck.reason,
+          omitted_changes: omittedSummary,
         };
       }
 
+      const preMergePlan = mergeNonConflictingServerAndOfflineItems({
+        serverItemRows,
+        baseItems: rawOrder.base_items,
+        rawItems,
+        offlineAddedItems,
+      });
       const itemsChanged =
-        offlineAddedItems.length > 0 ||
-        !areItemMapsEqual(buildCanonicalItemCounts(rawItems), buildCanonicalItemCounts(serverItemRows));
+        preMergePlan.deltaItems.length > 0 ||
+        preMergePlan.effectiveMergedInput.some((e) => e._qty_incremented) ||
+        !areItemMapsEqual(normalizeItemCanonicalCountMap(rawItems), normalizeItemCanonicalCountMap(serverItemRows));
       const statusChanged = statusVal !== serverRow.order_status;
-      if (!itemsChanged && !statusChanged) {
+      const incomingDiscType = typeof rawOrder.discount_type === 'string'
+        ? rawOrder.discount_type.trim().toLowerCase()
+        : (serverRow.discount_type || 'none');
+      const incomingDiscVal = round2(Math.max(0, parseFloat(rawOrder.discount_value ?? serverRow.discount_value) || 0));
+      const incomingDiscAmt = round2(Math.max(0, parseFloat(rawOrder.discount_amount ?? serverRow.discount_amount) || 0));
+      const discountChanged =
+        incomingDiscType !== String(serverRow.discount_type || 'none').trim().toLowerCase() ||
+        Math.abs(incomingDiscVal - round2(serverRow.discount_value || 0)) > 0.01 ||
+        Math.abs(incomingDiscAmt - round2(serverRow.discount_amount || 0)) > 0.01;
+      const hasExplicitCouponInput =
+        Boolean(rawOrder.remove_coupon) ||
+        Object.prototype.hasOwnProperty.call(rawOrder, 'coupons') ||
+        Object.prototype.hasOwnProperty.call(rawOrder, 'applied_coupons') ||
+        Object.prototype.hasOwnProperty.call(rawOrder, 'applied_coupons_json') ||
+        Object.prototype.hasOwnProperty.call(rawOrder, 'coupon_code');
+      const incomingCouponAmt = round2(Math.max(0, parseFloat(rawOrder.coupon_discount_amount ?? serverRow.coupon_discount_amount) || 0));
+      const couponChanged =
+        hasExplicitCouponInput ||
+        Math.abs(incomingCouponAmt - round2(serverRow.coupon_discount_amount || 0)) > 0.01;
+      const taxChanged =
+        (Object.prototype.hasOwnProperty.call(rawOrder, 'tax_group_id') &&
+          (rawOrder.tax_group_id ?? null) != (serverRow.tax_group_id ?? null)) ||
+        (rawOrder.tax_percentage !== undefined &&
+          rawOrder.tax_percentage !== null &&
+          Math.abs(parseFloat(rawOrder.tax_percentage) - parseFloat(serverRow.tax_percentage ?? 0)) > 0.01) ||
+        (rawOrder.tax_amount !== undefined &&
+          rawOrder.tax_amount !== null &&
+          Math.abs(round2(rawOrder.tax_amount) - round2(serverRow.tax_amount || 0)) > 0.01);
+      const paymentChanged =
+        Boolean(rawOrder.payment_method && String(rawOrder.payment_method).trim() !== String(serverRow.payment_method || '').trim()) ||
+        (Array.isArray(rawOrder.split_payments) && rawOrder.split_payments.length > 0);
+      if (!itemsChanged && !statusChanged && !discountChanged && !couponChanged && !taxChanged && !paymentChanged) {
         await conn.commit();
         return {
           client_order_uuid: clientOrderUuid,
@@ -487,10 +843,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       const userId = rawOrder.user_id ?? req.user?.id ?? serverRow.user_id ?? null;
       const userName = rawOrder.username ?? req.user?.username ?? serverRow.username ?? null;
 
-      const effectiveMergedInput =
-        offlineAddedItems.length > 0 && Array.isArray(rawOrder.base_items)
-          ? [...rawOrder.base_items, ...offlineAddedItems]
-          : rawItems;
+      const effectiveMergedInput = preMergePlan.effectiveMergedInput;
 
       const baseNormMerged = effectiveMergedInput.map((raw) => {
         const qty = Math.max(1, parseInt(raw.quantity, 10) || 1);
@@ -532,7 +885,14 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       const discountVal = round2(Math.max(0, parseFloat(rawOrder.discount_value ?? serverRow.discount_value) || 0));
       const normalDiscountAmt = computeNormalDiscount(mergedSubtotal, discountTypeVal, discountVal);
 
-      const bizTaxCfg = await getBusinessTaxConfig(conn, businessId, { locationId: orderLocationId });
+      const hasExplicitMergedTaxGroup = Object.prototype.hasOwnProperty.call(rawOrder, 'tax_group_id');
+      const resolvedMergedTaxGroupId = hasExplicitMergedTaxGroup
+        ? rawOrder.tax_group_id
+        : (serverRow.tax_group_id !== undefined ? serverRow.tax_group_id : undefined);
+      const bizTaxCfg = await getBusinessTaxConfig(conn, businessId, {
+        overrideTaxGroupId: resolvedMergedTaxGroupId,
+        locationId: orderLocationId,
+      });
       const reqTaxPct = parseFloat(rawOrder.tax_percentage ?? serverRow.tax_percentage);
       const effectiveTaxPct = Number.isFinite(reqTaxPct) && reqTaxPct >= 0 ? round2(reqTaxPct) : bizTaxCfg.fallbackTaxPercentage;
 
@@ -546,19 +906,86 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         serverItemRows
       );
 
+      const rawAppliedCoupons = (() => {
+        if (rawOrder.remove_coupon === true) return [];
+        if (Array.isArray(rawOrder.coupons)) return rawOrder.coupons;
+        if (Array.isArray(rawOrder.applied_coupons)) return rawOrder.applied_coupons;
+        if (rawOrder.applied_coupons_json) {
+          const parsed = parseJsonField(rawOrder.applied_coupons_json, null);
+          if (Array.isArray(parsed)) return parsed;
+        }
+        if (rawOrder.coupon_code || rawOrder.applied_coupon_code || rawOrder.coupon_id || rawOrder.applied_coupon_id) {
+          return [{
+            coupon_id: rawOrder.coupon_id ?? rawOrder.applied_coupon_id ?? null,
+            coupon_code: rawOrder.coupon_code ?? rawOrder.applied_coupon_code ?? null,
+            quantity: rawOrder.coupon_quantity ?? 1,
+          }];
+        }
+        if (!Object.prototype.hasOwnProperty.call(rawOrder, 'coupons') &&
+            !Object.prototype.hasOwnProperty.call(rawOrder, 'applied_coupons') &&
+            !Object.prototype.hasOwnProperty.call(rawOrder, 'applied_coupons_json') &&
+            serverRow.applied_coupons_json) {
+          const parsedSrv = parseJsonField(serverRow.applied_coupons_json, null);
+          if (Array.isArray(parsedSrv)) return parsedSrv;
+        }
+        return [];
+      })();
+      const mergedTotalQty = offlineMergedTax.items.reduce(
+        (s, it) => s + Math.max(1, parseInt(it?.quantity ?? 1, 10) || 1),
+        0
+      );
+      const offlineNormalDiscountOverride =
+        discountTypeVal === 'none' && parseFloat(rawOrder.discount_amount) > 0
+          ? round2(parseFloat(rawOrder.discount_amount) || 0)
+          : null;
+      const effectiveNormDiscForCoupon =
+        offlineNormalDiscountOverride !== null ? offlineNormalDiscountOverride : normalDiscountAmt;
+      let mergedCouponEntries = [];
+      if (rawAppliedCoupons.length > 0) {
+        const cValMerged = await validateCouponsForCart({
+          runner: conn,
+          businessId,
+          locationId: orderLocationId,
+          couponsInput: rawAppliedCoupons,
+          subtotal: mergedSubtotal,
+          totalQuantity: mergedTotalQty,
+          normalDiscountAmount: effectiveNormDiscForCoupon,
+          lockForUpdate: serverRow.order_status !== 'Completed' && statusVal === 'Completed',
+        });
+        if (cValMerged.ok) {
+          mergedCouponEntries = cValMerged.appliedCoupons || [];
+        } else if (serverRow.applied_coupons_json &&
+            !Object.prototype.hasOwnProperty.call(rawOrder, 'coupons') &&
+            !Object.prototype.hasOwnProperty.call(rawOrder, 'applied_coupons')) {
+          const srvParsedCoupons = parseJsonField(serverRow.applied_coupons_json, []);
+          if (Array.isArray(srvParsedCoupons)) mergedCouponEntries = srvParsedCoupons;
+        }
+      }
+
       const totals = computeOrderTotals({
         subtotal: mergedSubtotal,
         normalDiscountType: discountTypeVal,
         normalDiscountValue: discountVal,
-        normalDiscountAmountOverride: normalDiscountAmt,
+        normalDiscountAmountOverride: offlineNormalDiscountOverride,
         taxPercentage: effectiveTaxPct,
         taxGroup: bizTaxCfg.activeTaxGroup,
-        coupons: [],
+        coupons: mergedCouponEntries,
         items: offlineMergedTax.items,
         productBasedTaxEnabled: offlineMergedTax.productBasedTaxEnabled,
       });
 
-      const roundOffSettings = await getBusinessRoundOffSettings(conn, businessId, orderLocationId);
+      const serverRoundOffCfg = await getBusinessRoundOffSettings(conn, businessId, orderLocationId);
+      const roundOffSettings =
+        rawOrder.round_off_enabled !== undefined && rawOrder.round_off_enabled !== null
+          ? {
+              enabled: parseBoolSettingFlag(rawOrder.round_off_enabled, serverRoundOffCfg.enabled),
+              type: rawOrder.round_off_type || serverRoundOffCfg.type || 'Round Up',
+              value:
+                Number(rawOrder.round_off_value) > 0
+                  ? Number(rawOrder.round_off_value)
+                  : (Number(serverRoundOffCfg.value) || 0.05),
+            }
+          : serverRoundOffCfg;
       const ro = (statusVal === 'Completed' || roundOffSettings.enabled)
         ? computeRoundOff(totals.grand_total, roundOffSettings)
         : { original_amount: totals.grand_total, round_off_amount: 0, payable_amount: totals.grand_total };
@@ -579,15 +1006,48 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         cashShiftId = await findOpenCashShiftId(businessId, conn, orderLocationId);
       }
 
+      const mergedPrimaryCoupon = mergedCouponEntries[0]?.coupon || null;
+      const mergedAppliedCouponsJson = serializeAppliedCouponsJson(totals.applied_coupons);
+      const mergedPaxVal =
+        rawOrder.pax !== undefined && rawOrder.pax !== null && Number.isFinite(parseInt(rawOrder.pax, 10))
+          ? Math.max(1, parseInt(rawOrder.pax, 10))
+          : (serverRow.pax ?? null);
+      const mergedCustId =
+        rawOrder.customer_id !== undefined && rawOrder.customer_id !== null
+          ? parseInt(rawOrder.customer_id, 10) || serverRow.customer_id || null
+          : (serverRow.customer_id ?? null);
+      const mergedCustName =
+        rawOrder.customer_name !== undefined && rawOrder.customer_name !== null && String(rawOrder.customer_name).trim() !== ''
+          ? String(rawOrder.customer_name).trim().substring(0, 150)
+          : (serverRow.customer_name ?? null);
+      const mergedCustPhone =
+        rawOrder.customer_phone !== undefined && rawOrder.customer_phone !== null && String(rawOrder.customer_phone).trim() !== ''
+          ? String(rawOrder.customer_phone).trim().substring(0, 30)
+          : (serverRow.customer_phone ?? null);
+
       const updateFields = {
+        client_order_uuid: clientOrderUuid,
+        offline_order_number: offlineOrderNum || serverRow.offline_order_number || null,
+        offline_created_at: offlineCreatedSql || serverRow.offline_created_at || null,
         order_status: statusVal,
         payment_status: statusVal === 'Completed' ? 'Paid' : (statusVal === 'Cancelled' ? 'Cancelled' : serverRow.payment_status),
         payment_method: finalPaymentMethod,
         cash_shift_id: cashShiftId,
+        pax: mergedPaxVal,
+        customer_id: mergedCustId,
+        customer_name: mergedCustName,
+        customer_phone: mergedCustPhone,
         subtotal: totals.subtotal,
         discount_type: discountTypeVal,
         discount_value: discountVal,
         discount_amount: totals.normal_discount_amount,
+        applied_coupon_id: mergedPrimaryCoupon ? mergedPrimaryCoupon.id : null,
+        applied_coupon_code: mergedPrimaryCoupon ? mergedPrimaryCoupon.coupon_code : null,
+        coupon_discount_amount: totals.coupon_discount_amount,
+        coupon_before_gst_amount: totals.coupon_before_gst_amount || 0,
+        coupon_after_gst_amount: totals.coupon_after_gst_amount || 0,
+        coupon_deduction_mode: totals.deduction_mode,
+        applied_coupons_json: mergedAppliedCouponsJson,
         tax_group_id: totals.tax_group_id ?? null,
         tax_group_name: totals.tax_group_name ?? null,
         tax_percentage: totals.tax_percentage,
@@ -597,6 +1057,9 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         original_amount: ro.original_amount,
         round_off_amount: ro.round_off_amount,
         payable_amount: ro.payable_amount,
+        round_off_enabled: roundOffSettings.enabled ? 1 : 0,
+        round_off_type: roundOffSettings.enabled ? (roundOffSettings.type || 'Round Up') : null,
+        round_off_value: roundOffSettings.enabled ? (parseFloat(roundOffSettings.value) || 0.05) : null,
         revision_number: nextRev,
         last_terminal_id: termId,
         last_terminal_name: termName,
@@ -609,38 +1072,97 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       } else {
         await conn.execute(
           `UPDATE \`${sourceTable}\`
-              SET order_status = ?, payment_method = ?, cash_shift_id = COALESCE(?, cash_shift_id),
+              SET client_order_uuid = ?, offline_order_number = COALESCE(?, offline_order_number), offline_created_at = COALESCE(?, offline_created_at),
+                  order_status = ?, payment_status = ?, payment_method = ?, cash_shift_id = COALESCE(?, cash_shift_id),
+                  pax = ?, customer_id = ?, customer_name = ?, customer_phone = ?,
                   subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
+                  applied_coupon_id = ?, applied_coupon_code = ?, coupon_discount_amount = ?,
+                  coupon_before_gst_amount = ?, coupon_after_gst_amount = ?, coupon_deduction_mode = ?, applied_coupons_json = ?,
                   tax_group_id = ?, tax_group_name = ?, tax_percentage = ?, tax_amount = ?, tax_breakdown = ?,
                   grand_total = ?, original_amount = ?, round_off_amount = ?, payable_amount = ?,
+                  round_off_enabled = ?, round_off_type = ?, round_off_value = ?,
                   revision_number = ?, last_terminal_id = ?, last_terminal_name = ?,
                   is_offline_synced = 1, synced_at = ?
             WHERE id = ?`,
           [
-            updateFields.order_status, updateFields.payment_method, updateFields.cash_shift_id,
+            updateFields.client_order_uuid, updateFields.offline_order_number, updateFields.offline_created_at,
+            updateFields.order_status, updateFields.payment_status, updateFields.payment_method, updateFields.cash_shift_id,
+            updateFields.pax, updateFields.customer_id, updateFields.customer_name, updateFields.customer_phone,
             updateFields.subtotal, updateFields.discount_type, updateFields.discount_value, updateFields.discount_amount,
+            updateFields.applied_coupon_id, updateFields.applied_coupon_code, updateFields.coupon_discount_amount,
+            updateFields.coupon_before_gst_amount, updateFields.coupon_after_gst_amount, updateFields.coupon_deduction_mode, updateFields.applied_coupons_json,
             updateFields.tax_group_id, updateFields.tax_group_name, updateFields.tax_percentage, updateFields.tax_amount, updateFields.tax_breakdown,
             updateFields.grand_total, updateFields.original_amount, updateFields.round_off_amount, updateFields.payable_amount,
+            updateFields.round_off_enabled, updateFields.round_off_type, updateFields.round_off_value,
             nextRev, termId, termName, nowSql, serverRow.id,
           ]
         );
       }
 
-      // Compute previous item quantities for stock delta BEFORE replacing items
+      // Compute previous item quantities for stock delta BEFORE updating existing / inserting newly added items
       const prevQtyMap = new Map();
+      const prevServerRowById = new Map();
       for (const prev of serverItemRows) {
+        if (prev.id) prevServerRowById.set(Number(prev.id), prev);
         if (prev.product_id) {
           const sk = `${prev.product_id}:${prev.variation_id || 0}`;
           prevQtyMap.set(sk, (prevQtyMap.get(sk) || 0) + (parseInt(prev.quantity, 10) || 0));
         }
       }
-      await conn.execute('DELETE FROM order_items WHERE order_id = ?', [serverRow.id]);
 
+      // Preserve unchanged existing order_items rows & their modifiers; only update
+      // changed quantities/tax snapshots and INSERT genuinely newly added offline items.
       const itemTaxBreakdowns = Array.isArray(totals.item_tax_breakdowns) ? totals.item_tax_breakdowns : [];
       for (let idx = 0; idx < mergedItems.length; idx++) {
         const item = mergedItems[idx];
         const itemSnap = itemTaxBreakdowns[idx] || null;
+        const inputMeta = idx < effectiveMergedInput.length ? effectiveMergedInput[idx] : null;
+        const existingItemId =
+          inputMeta && inputMeta.existing_order_item_id
+            ? Number(inputMeta.existing_order_item_id)
+            : null;
         const resolvedMods = Array.isArray(item.resolved_modifiers) ? item.resolved_modifiers : [];
+
+        if (existingItemId && prevServerRowById.has(existingItemId)) {
+          const prevRow = prevServerRowById.get(existingItemId);
+          const prevQty = parseInt(prevRow.quantity, 10) || 1;
+          const nextQty = parseInt(item.quantity, 10) || prevQty;
+          const nextTotal = round2(item.total);
+          const nextSnapStr = itemSnap ? JSON.stringify(itemSnap) : (prevRow.tax_breakdown ?? null);
+          const prevSnapStr =
+            prevRow.tax_breakdown != null && typeof prevRow.tax_breakdown !== 'string'
+              ? JSON.stringify(prevRow.tax_breakdown)
+              : (prevRow.tax_breakdown ?? null);
+
+          if (nextQty !== prevQty) {
+            await conn.execute(
+              'UPDATE order_items SET quantity = ?, total = ?, tax_breakdown = ? WHERE id = ?',
+              [nextQty, nextTotal, nextSnapStr, existingItemId]
+            );
+            await conn.execute(
+              'UPDATE order_item_modifiers SET total_quantity = per_unit_quantity * ?, total_price = ROUND(unit_price * per_unit_quantity * ?, 2) WHERE order_item_id = ?',
+              [nextQty, nextQty, existingItemId]
+            );
+          } else if (nextSnapStr && nextSnapStr !== prevSnapStr) {
+            await conn.execute(
+              'UPDATE order_items SET tax_breakdown = ? WHERE id = ?',
+              [nextSnapStr, existingItemId]
+            );
+          }
+          item.id = existingItemId;
+          const existingMods = Array.isArray(prevRow.modifiers) && prevRow.modifiers.length > 0
+            ? prevRow.modifiers
+            : resolvedMods;
+          item.modifiers = existingMods.map((m) => ({
+            ...m,
+            total_quantity: (m.per_unit_quantity || m.quantity || 1) * item.quantity,
+            total_price: round2((m.unit_price || 0) * (m.per_unit_quantity || m.quantity || 1) * item.quantity),
+          }));
+          delete item.resolved_modifiers;
+          delete item.combo_items_json;
+          continue;
+        }
+
         const [insItem] = await conn.execute(
           `INSERT INTO order_items
              (order_id, business_id, location_id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json,
@@ -696,6 +1218,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           });
         }
       } else if (statusVal !== 'Cancelled') {
+        const shouldCheckMergeStock = Boolean(validateStock || rawOrder?.validate_stock);
         const mergeRes = await stockService.applyTransactionalStockDelta(conn, {
           businessId,
           locationId: orderLocationId,
@@ -708,7 +1231,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           changeTypeSale: 'Sale',
           changeTypeRestore: 'Restock',
           notesPrefix: 'Offline Update',
-          throwOnInsufficient: false,
+          throwOnInsufficient: shouldCheckMergeStock,
         });
         if (mergeRes.stockShortages.length > 0) {
           console.warn(`[OfflineSync] Stock shortage recorded on merged Order #${serverRow.order_number}:`, mergeRes.stockShortages);
@@ -729,6 +1252,18 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           splitLines: payVal.ok ? payVal.splitLines : [], payableAmount: ro.payable_amount,
           pointsRedeemed: payVal.pointsRedeemed || 0,
         });
+        if (totals.applied_coupons.length > 0) {
+          try {
+            await redeemAndSnapshotCoupons(conn, {
+              orderId: serverRow.id,
+              businessId,
+              locationId: orderLocationId,
+              appliedEntries: totals.applied_coupons,
+            });
+          } catch (couponErr) {
+            console.warn('[OfflineSync] merged coupon redemption warning:', couponErr.message);
+          }
+        }
         if (await shouldRunOrderCommission(conn, businessId, rawOrder, orderLocationId)) {
           await calculateAndPersistOrderCommission(conn, {
             orderId: serverRow.id, businessId, locationId: orderLocationId,
@@ -761,7 +1296,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         locationId: orderLocationId,
         tableId: serverRow.table_id,
         tableName: serverRow.table_name,
-        customerName: null,
+        customerName: mergedCustName,
         notes: rawOrderNotes || serverRow.notes,
         items: mergedItems,
         newlyVoidItems,
@@ -922,6 +1457,12 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
     const discountTypeVal = (rawDiscountType === 'fixed' || rawDiscountType === 'percentage') ? rawDiscountType : 'none';
     const discountVal = round2(Math.max(0, parseFloat(rawOrder.discount_value) || 0));
     const normalDiscountAmt = computeNormalDiscount(serverSubtotal, discountTypeVal, discountVal);
+    const offlineNewDiscountOverride =
+      discountTypeVal === 'none' && parseFloat(rawOrder.discount_amount) > 0
+        ? round2(parseFloat(rawOrder.discount_amount) || 0)
+        : null;
+    const effectiveNormDiscForCoupon =
+      offlineNewDiscountOverride !== null ? offlineNewDiscountOverride : normalDiscountAmt;
     const serverTotalQty = normalizedItems.reduce((acc, it) => acc + it.quantity, 0);
 
     const rawCouponsInput = Array.isArray(rawOrder.coupons)
@@ -939,7 +1480,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           couponsInput: rawCouponsInput,
           subtotal: serverSubtotal,
           totalQuantity: serverTotalQty,
-          normalDiscountAmount: normalDiscountAmt,
+          normalDiscountAmount: effectiveNormDiscForCoupon,
           lockForUpdate: statusVal === 'Completed',
         });
         if (cVal.ok) appliedCouponEntries = cVal.appliedCoupons || [];
@@ -969,7 +1510,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       subtotal: serverSubtotal,
       normalDiscountType: discountTypeVal,
       normalDiscountValue: discountVal,
-      normalDiscountAmountOverride: normalDiscountAmt,
+      normalDiscountAmountOverride: offlineNewDiscountOverride,
       taxPercentage: effectiveTaxPct,
       taxGroup: bizTaxCfg.activeTaxGroup,
       coupons: appliedCouponEntries,
@@ -977,7 +1518,18 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       productBasedTaxEnabled: offlineNewTax.productBasedTaxEnabled,
     });
 
-    const roundOffSettings = await getBusinessRoundOffSettings(conn, businessId, orderLocationId);
+    const serverRoundOffCfg = await getBusinessRoundOffSettings(conn, businessId, orderLocationId);
+    const roundOffSettings =
+      rawOrder.round_off_enabled !== undefined && rawOrder.round_off_enabled !== null
+        ? {
+            enabled: parseBoolSettingFlag(rawOrder.round_off_enabled, serverRoundOffCfg.enabled),
+            type: rawOrder.round_off_type || serverRoundOffCfg.type || 'Round Up',
+            value:
+              Number(rawOrder.round_off_value) > 0
+                ? Number(rawOrder.round_off_value)
+                : (Number(serverRoundOffCfg.value) || 0.05),
+          }
+        : serverRoundOffCfg;
     const ro = (statusVal === 'Completed' || roundOffSettings.enabled)
       ? computeRoundOff(totals.grand_total, roundOffSettings)
       : { original_amount: totals.grand_total, round_off_amount: 0, payable_amount: totals.grand_total };
@@ -1213,6 +1765,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
     }
 
     if (statusVal !== 'Cancelled') {
+      const shouldCheckNewStock = Boolean(validateStock || rawOrder?.validate_stock);
       const offlineNewStockRes = await stockService.applyTransactionalStockDelta(conn, {
         businessId,
         locationId: orderLocationId,
@@ -1224,7 +1777,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         userId,
         changeTypeSale: 'Sale',
         notesPrefix: 'Offline Sale',
-        throwOnInsufficient: false,
+        throwOnInsufficient: shouldCheckNewStock,
       });
       if (offlineNewStockRes.stockShortages.length > 0) {
         console.warn(`[OfflineSync] Stock shortage recorded on synced Order #${finalOrderNum}:`, offlineNewStockRes.stockShortages);
@@ -1298,6 +1851,18 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
     };
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
+    if (err instanceof stockService.InsufficientStockError || err?.name === 'InsufficientStockError') {
+      return {
+        client_order_uuid: clientOrderUuid,
+        status: 'out_of_stock',
+        order_number: rawOrder?.offline_order_number || rawOrder?.order_number || null,
+        table_id: rawOrder?.table_id ?? null,
+        table_name: rawOrder?.table_name ?? null,
+        insufficient_items: err.insufficientItems || [],
+        kds_persisted: false,
+        error: 'Out of Stock – Please Update Order',
+      };
+    }
     console.error(`[OfflineSync] order ${clientOrderUuid} failed:`, err.message);
     return {
       client_order_uuid: clientOrderUuid,
@@ -1347,6 +1912,7 @@ async function syncOrdersBatch(req, res) {
     const referenceNowMs = req.body?.reference_now_ms && Number.isFinite(Number(req.body.reference_now_ms))
       ? Number(req.body.reference_now_ms)
       : Date.now();
+    const validateStockFlag = Boolean(req.body?.validate_stock);
     const kdsCfgByLoc = new Map();
 
     const results = [];
@@ -1359,6 +1925,7 @@ async function syncOrdersBatch(req, res) {
         kdsCfgByLoc,
         referenceNowMs,
         shiftIdMap,
+        validateStock: validateStockFlag,
       });
       results.push(outcome);
 
@@ -1430,9 +1997,13 @@ async function syncOrdersBatch(req, res) {
 
     const syncedCount = results.filter((r) => r.status === 'synced' || r.status === 'already_synced').length;
     const omittedCount = results.filter(
-      (r) => r.status === 'omitted_table_occupied' || r.status === 'omitted_subterminal_modified'
+      (r) =>
+        r.status === 'omitted_table_occupied' ||
+        r.status === 'omitted_subterminal_modified' ||
+        r.status === 'omitted_order_closed'
     ).length;
     const failedCount = results.filter((r) => r.status === 'failed').length;
+    const outOfStockCount = results.filter((r) => r.status === 'out_of_stock').length;
 
     return res.status(200).json({
       success: true,
@@ -1440,6 +2011,7 @@ async function syncOrdersBatch(req, res) {
       synced_count: syncedCount,
       omitted_count: omittedCount,
       failed_count: failedCount,
+      out_of_stock_count: outOfStockCount,
       results,
     });
   } catch (error) {
