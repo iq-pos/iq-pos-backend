@@ -43,6 +43,7 @@ const {
   formatProductTaxFields,
   parseAndValidateProductTaxInput,
 } = require('../utils/taxHelper');
+const stockService = require('../services/stockService');
 const {
   assertUniqueProductAndVariationCodes,
   saveProductVariationsTransactional,
@@ -360,7 +361,15 @@ async function seedVariationLocationsForNewBranches(
   }
   if (refLocId) {
     const [srcRows] = await db.execute(
-      'SELECT variation_id, price, stock, track_stock, stock_status, status FROM product_variation_locations WHERE product_id = ? AND location_id = ?',
+      `SELECT pvl.variation_id, pvl.price, COALESCE(st.stock, 0) AS stock,
+              pvl.track_stock, pvl.stock_status, pvl.status
+       FROM product_variation_locations pvl
+       LEFT JOIN stocks st
+         ON st.business_id = pvl.business_id
+        AND st.location_id = pvl.location_id
+        AND st.product_id = pvl.product_id
+        AND st.variation_scope_id = pvl.variation_id
+       WHERE pvl.product_id = ? AND pvl.location_id = ?`,
       [productId, refLocId]
     );
     for (const r of srcRows) srcMap.set(Number(r.variation_id), r);
@@ -375,8 +384,10 @@ async function seedVariationLocationsForNewBranches(
       const track = custom && custom.track_stock !== undefined
         ? parseVarBoolFlag(custom.track_stock, false)
         : Boolean(src.track_stock);
+      const hasExplicitStock =
+        custom && custom.stock !== undefined && custom.stock !== null && String(custom.stock).trim() !== '';
       const stock = track
-        ? Math.max(0, parseInt(custom && custom.stock !== undefined ? custom.stock : (src.stock ?? 0), 10) || 0)
+        ? Math.max(0, parseInt(hasExplicitStock ? custom.stock : (src.stock ?? 0), 10) || 0)
         : 0;
       const price = Math.max(0, parseFloat(custom && custom.price !== undefined ? custom.price : (src.price ?? 0)) || 0);
       const stockStatus = normalizeVarStockStatus(
@@ -391,15 +402,21 @@ async function seedVariationLocationsForNewBranches(
 
       await db.execute(
         `INSERT INTO product_variation_locations
-           (business_id, product_id, variation_id, location_id, price, stock, track_stock, stock_status, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (business_id, product_id, variation_id, location_id, price, track_stock, stock_status, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
-           price = VALUES(price), stock = VALUES(stock), track_stock = VALUES(track_stock),
+           price = VALUES(price), track_stock = VALUES(track_stock),
            stock_status = VALUES(stock_status), status = VALUES(status), updated_at = NOW()`,
-        [businessId, productId, vId, locId, price, stock, track ? 1 : 0, stockStatus, status]
+        [businessId, productId, vId, locId, price, track ? 1 : 0, stockStatus, status]
       );
 
       if (track && stock > 0) {
+        await db.execute(
+          `INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock)
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE stock = VALUES(stock), updated_at = NOW()`,
+          [businessId, locId, productId, vId, stock]
+        );
         try {
           await db.execute(
             `INSERT INTO stock_movements
@@ -433,14 +450,24 @@ async function applyVariationLocationOverridesForBranch(
     const comboLabel = pvCheck[0].combination_label;
 
     const [curRows] = await db.execute(
-      'SELECT id, price, stock, track_stock, stock_status, status FROM product_variation_locations WHERE variation_id = ? AND location_id = ? LIMIT 1',
+      `SELECT pvl.id, pvl.price, COALESCE(st.stock, 0) AS stock,
+              pvl.track_stock, pvl.stock_status, pvl.status
+       FROM product_variation_locations pvl
+       LEFT JOIN stocks st
+         ON st.business_id = pvl.business_id
+        AND st.location_id = pvl.location_id
+        AND st.product_id = pvl.product_id
+        AND st.variation_scope_id = pvl.variation_id
+       WHERE pvl.variation_id = ? AND pvl.location_id = ? LIMIT 1`,
       [varId, locationId]
     );
     const cur = curRows[0] || {};
     const price = row.price !== undefined ? Math.max(0, parseFloat(row.price) || 0) : (parseFloat(cur.price) || 0);
     const track = row.track_stock !== undefined ? parseVarBoolFlag(row.track_stock, false) : Boolean(cur.track_stock);
+    const hasExplicitStock =
+      row.stock !== undefined && row.stock !== null && String(row.stock).trim() !== '';
     const stock = track
-      ? Math.max(0, parseInt(row.stock !== undefined ? row.stock : (cur.stock ?? 0), 10) || 0)
+      ? Math.max(0, parseInt(hasExplicitStock ? row.stock : (cur.stock ?? 0), 10) || 0)
       : 0;
     const stockStatus = normalizeVarStockStatus(row.stock_status ?? cur.stock_status, track, stock);
     const status = String(row.status ?? cur.status ?? 'Active').trim() === 'Inactive' ? 'Inactive' : 'Active';
@@ -449,11 +476,27 @@ async function applyVariationLocationOverridesForBranch(
     if (cur.id) {
       await db.execute(
         `UPDATE product_variation_locations
-         SET price = ?, stock = ?, track_stock = ?, stock_status = ?, status = ?, updated_at = NOW()
+         SET price = ?, track_stock = ?, stock_status = ?, status = ?, updated_at = NOW()
          WHERE id = ?`,
-        [price, stock, track ? 1 : 0, stockStatus, status, cur.id]
+        [price, track ? 1 : 0, stockStatus, status, cur.id]
       );
-      if (track && stock !== prevStock) {
+    } else {
+      await db.execute(
+        `INSERT INTO product_variation_locations
+           (business_id, product_id, variation_id, location_id, price, track_stock, stock_status, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [businessId, productId, varId, locationId, price, track ? 1 : 0, stockStatus, status]
+      );
+    }
+
+    if (track && hasExplicitStock) {
+      await db.execute(
+        `INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE stock = VALUES(stock), updated_at = NOW()`,
+        [businessId, locationId, productId, varId, stock]
+      );
+      if (stock !== prevStock) {
         try {
           await db.execute(
             `INSERT INTO stock_movements
@@ -463,13 +506,6 @@ async function applyVariationLocationOverridesForBranch(
           );
         } catch (_) {}
       }
-    } else {
-      await db.execute(
-        `INSERT INTO product_variation_locations
-           (business_id, product_id, variation_id, location_id, price, stock, track_stock, stock_status, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [businessId, productId, varId, locationId, price, stock, track ? 1 : 0, stockStatus, status]
-      );
     }
   }
 }
@@ -628,12 +664,17 @@ async function createProductForBusiness({
   const trimmedImageUrl = normalizeImageUrl(image_url);
   const productPrice = parseFloat(price);
 
+  const hasExplicitStock =
+    Object.prototype.hasOwnProperty.call(payload, 'stock') &&
+    payload.stock !== undefined &&
+    payload.stock !== null &&
+    String(payload.stock).trim() !== '';
   const trackStockBool = track_stock === true || track_stock === 1 || track_stock === '1' || track_stock === 'true';
   const trackStockVal = trackStockBool ? 1 : 0;
   const labelPrinterVal = parseLabelPrinterEnabled(label_printer_enabled) ? 1 : 0;
-  const productStock = trackStockBool ? Math.max(0, parseInt(stock, 10) || 0) : 0;
+  const productStock = trackStockBool && hasExplicitStock ? Math.max(0, parseInt(stock, 10) || 0) : 0;
   const productStockStatus = trackStockBool
-    ? (productStock > 0 ? (stock_status ? normalizeStockStatus(stock_status) : 'InStock') : 'OutOfStock')
+    ? (hasExplicitStock && productStock > 0 ? (stock_status ? normalizeStockStatus(stock_status) : 'InStock') : 'OutOfStock')
     : normalizeStockStatus(stock_status, 'InStock');
 
   const productStatus = status === 'Inactive' ? 'Inactive' : 'Active';
@@ -733,7 +774,6 @@ async function createProductForBusiness({
   const bId = businessId;
   const initialOverrideValues = {
     price: productPrice,
-    stock: productStock,
     track_stock: trackStockVal,
     label_printer_enabled: labelPrinterVal,
     stock_status: productStockStatus,
@@ -756,16 +796,24 @@ async function createProductForBusiness({
     PRODUCT_OVERRIDE_COLS
   );
 
-  if (trackStockBool && productStock > 0) {
+  if (!createWithVariations && trackStockBool && hasExplicitStock) {
     for (const lid of assignedLocationIds) {
       try {
         await db.execute(
-          `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-           VALUES (?, ?, ?, ?, 'Initial', ?, 0, ?, 'Product created')`,
-          [bId, lid, productId, userId || null, productStock, productStock]
+          `INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock)
+           VALUES (?, ?, ?, NULL, ?)
+           ON DUPLICATE KEY UPDATE stock = VALUES(stock), updated_at = NOW()`,
+          [bId, lid, productId, productStock]
         );
+        if (productStock > 0) {
+          await db.execute(
+            `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
+             VALUES (?, ?, ?, ?, 'Initial', ?, 0, ?, 'Product created')`,
+            [bId, lid, productId, userId || null, productStock, productStock]
+          );
+        }
       } catch (smErr) {
-        console.error('Failed to log stock movement on addProduct:', smErr.message);
+        console.error('Failed to seed stocks on addProduct:', smErr.message);
       }
     }
   }
@@ -1207,8 +1255,29 @@ async function getProducts(req, res) {
     );
     const [statLowStock] = await db.execute(
       singleLocId
-        ? `SELECT COUNT(*) as cnt FROM products p INNER JOIN product_locations pl_ov ON pl_ov.product_id = p.id AND pl_ov.location_id = ? WHERE p.business_id = ? AND COALESCE(pl_ov.track_stock, 0) = 1 AND COALESCE(pl_ov.stock, 0) < 10`
-        : `SELECT COUNT(*) as cnt FROM products p ${ovJoin.joinSql} WHERE p.business_id = ? AND COALESCE(pl_ov.track_stock, 0) = 1 AND COALESCE(pl_ov.stock, 0) < 10 AND ${prodLocFilter.clause}`,
+        ? `SELECT COUNT(*) as cnt
+             FROM products p
+             INNER JOIN product_locations pl_ov ON pl_ov.product_id = p.id AND pl_ov.location_id = ?
+             LEFT JOIN stocks st_ov
+               ON st_ov.business_id = p.business_id
+              AND st_ov.location_id = pl_ov.location_id
+              AND st_ov.product_id = p.id
+              AND st_ov.variation_scope_id = 0
+            WHERE p.business_id = ?
+              AND COALESCE(pl_ov.track_stock, 0) = 1
+              AND COALESCE(st_ov.stock, 0) < 10`
+        : `SELECT COUNT(*) as cnt
+             FROM products p
+             ${ovJoin.joinSql}
+             LEFT JOIN stocks st_ov
+               ON st_ov.business_id = p.business_id
+              AND st_ov.location_id = pl_ov.location_id
+              AND st_ov.product_id = p.id
+              AND st_ov.variation_scope_id = 0
+            WHERE p.business_id = ?
+              AND COALESCE(pl_ov.track_stock, 0) = 1
+              AND COALESCE(st_ov.stock, 0) < 10
+              AND ${prodLocFilter.clause}`,
       singleLocId ? [singleLocId, businessId] : [...ovJoin.params, businessId, ...prodLocFilter.params]
     );
 
@@ -1753,12 +1822,18 @@ async function updateProduct(req, res) {
         if (vals.track_stock && vals.stock > 0) {
           try {
             await db.execute(
+              `INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock)
+               VALUES (?, ?, ?, NULL, ?)
+               ON DUPLICATE KEY UPDATE stock = VALUES(stock), updated_at = NOW()`,
+              [effectiveBizId, assignment.location_id, id, vals.stock]
+            );
+            await db.execute(
               `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
                VALUES (?, ?, ?, ?, 'Initial', ?, 0, ?, 'Initial stock on location assign')`,
               [effectiveBizId, assignment.location_id, id, req.user?.id || null, vals.stock, vals.stock]
             );
           } catch (smErr) {
-            console.error('Failed to log stock movement on assign_locations:', smErr.message);
+            console.error('Failed to seed stock on assign_locations:', smErr.message);
           }
         }
       }
@@ -1917,15 +1992,31 @@ async function updateProduct(req, res) {
         return res.status(scopeRes.statusCode || 400).json({ success: false, message: scopeRes.message });
       }
 
-      if (locOvRes.trackStockBool && locOvRes.productStock !== prevLocStock) {
+      const hasExplicitLocStock =
+        req.body?.stock !== undefined &&
+        req.body?.stock !== null &&
+        String(req.body.stock).trim() !== '';
+      if (hasExplicitLocStock && locOvRes.trackStockBool) {
+        const sConn = await db.getConnection();
         try {
-          await db.execute(
-            `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-             VALUES (?, ?, ?, ?, 'Adjustment', ?, ?, ?, 'Stock updated in product location edit')`,
-            [effectiveBizId, targetLocId, id, req.user?.id || null, locOvRes.productStock - prevLocStock, prevLocStock, locOvRes.productStock]
-          );
-        } catch (smErr) {
-          console.error('Failed to log stock movement on location updateProduct:', smErr.message);
+          await sConn.beginTransaction();
+          await stockService.upsertStockRecord(sConn, {
+            businessId: effectiveBizId,
+            locationId: targetLocId,
+            productId: id,
+            variationId: null,
+            stock: locOvRes.productStock,
+            trackStock: true,
+            terminalId: originTerminalId,
+            userId: req.user?.id || null,
+            notes: 'Stock updated in product location edit',
+          });
+          await sConn.commit();
+        } catch (stErr) {
+          try { await sConn.rollback(); } catch (_) {}
+          console.error('Failed to update stocks on location updateProduct:', stErr.message);
+        } finally {
+          sConn.release();
         }
       }
 
@@ -2130,16 +2221,33 @@ async function updateProduct(req, res) {
 
     const bId = effectiveBizId;
     const stockLocId = req.locationId || nextLocationIds[0] || null;
-    if (trackStockBool && productStock !== prevMasterStock) {
-      const qtyDiff = productStock - prevMasterStock;
+    const hasExplicitMasterStock =
+      req.body?.stock !== undefined &&
+      req.body?.stock !== null &&
+      String(req.body.stock).trim() !== '';
+    if (hasExplicitMasterStock && trackStockBool && locsToWriteOv.length > 0 && validProductType !== 'combo') {
+      const mConn = await db.getConnection();
       try {
-        await db.execute(
-          `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-           VALUES (?, ?, ?, ?, 'Adjustment', ?, ?, ?, 'Stock updated in product edit')`,
-          [bId, stockLocId, id, req.user?.id || null, qtyDiff, prevMasterStock, productStock]
-        );
+        await mConn.beginTransaction();
+        for (const lid of locsToWriteOv) {
+          await stockService.upsertStockRecord(mConn, {
+            businessId: bId,
+            locationId: lid,
+            productId: id,
+            variationId: null,
+            stock: productStock,
+            trackStock: true,
+            terminalId: originTerminalId,
+            userId: req.user?.id || null,
+            notes: 'Stock updated in product edit',
+          });
+        }
+        await mConn.commit();
       } catch (smErr) {
-        console.error('Failed to log stock movement on updateProduct:', smErr.message);
+        try { await mConn.rollback(); } catch (_) {}
+        console.error('Failed to update stocks on updateProduct:', smErr.message);
+      } finally {
+        mConn.release();
       }
     }
 
@@ -2487,6 +2595,7 @@ async function updateStockStatus(req, res) {
 // PATCH /api/products/:id/adjust-stock - Quick stock count adjustment
 // ─────────────────────────────────────────
 async function adjustStock(req, res) {
+  const conn = await db.getConnection();
   try {
     const { id } = req.params;
     const { adjustment, new_stock, notes, track_stock } = req.body;
@@ -2500,12 +2609,14 @@ async function adjustStock(req, res) {
     }
     const [rows] = await db.execute(checkSql, checkParams);
     if (rows.length === 0) {
+      conn.release();
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
     const product = rows[0];
     const effectiveBizId = product.business_id ? String(product.business_id).trim() : explicitBizId;
     const prodLocIds = await getEntityLocationIds(db, 'product_locations', 'product_id', id);
     if (req.user?.role === 'Staff' && !prodLocIds.some((lid) => (req.allowedLocationIds || []).includes(lid))) {
+      conn.release();
       return res.status(403).json({ success: false, message: 'Forbidden: Product outside your authorized locations.' });
     }
 
@@ -2516,107 +2627,79 @@ async function adjustStock(req, res) {
         user: req.user || null,
       });
       if (!targetCheck.valid) {
+        conn.release();
         return res.status(targetCheck.statusCode || 400).json({ success: false, message: targetCheck.message });
       }
       if (prodLocIds.length > 0 && !prodLocIds.includes(targetLocId)) {
+        conn.release();
         return res.status(400).json({ success: false, message: 'Product is not assigned to the selected location.' });
       }
     }
 
-    let effectiveRow = { track_stock: 0, stock: 0, stock_status: 'InStock' };
-    if (targetLocId) {
-      const [locRows] = await db.execute(
-        `SELECT COALESCE(pl.track_stock, 0) AS track_stock,
-                COALESCE(pl.stock, 0) AS stock,
-                COALESCE(pl.stock_status, 'InStock') AS stock_status
-         FROM product_locations pl
-         WHERE pl.product_id = ? AND pl.location_id = ? LIMIT 1`,
-        [id, targetLocId]
-      );
-      if (locRows.length > 0) effectiveRow = locRows[0];
-    } else {
-      const defOvJoin = buildDefaultOverrideJoinSql('product_locations', 'product_id', 'p', 'pl', req);
-      const [locRows] = await db.execute(
-        `SELECT COALESCE(pl.track_stock, 0) AS track_stock,
-                COALESCE(pl.stock, 0) AS stock,
-                COALESCE(pl.stock_status, 'InStock') AS stock_status
-         FROM products p
-         ${defOvJoin.joinSql}
-         WHERE p.id = ?`,
-        [...defOvJoin.params, id]
-      );
-      if (locRows.length > 0) effectiveRow = locRows[0];
-    }
-
     const affectedLocIds = targetLocId ? [targetLocId] : prodLocIds;
-    const movementLocId = targetLocId || prodLocIds[0] || null;
-
-    // Determine whether stock tracking is enabled or explicitly toggled
-    let isTracking = effectiveRow.track_stock === 1 || effectiveRow.track_stock === true;
-    if (track_stock !== undefined && track_stock !== null) {
-      isTracking = Boolean(track_stock);
-    } else if (new_stock !== undefined && new_stock !== null && !isTracking) {
-      isTracking = true;
+    if (affectedLocIds.length === 0) {
+      conn.release();
+      return res.status(400).json({ success: false, message: 'Product is not assigned to any location.' });
     }
 
-    if (!isTracking) {
-      // Stock tracking disabled (unlimited stock)
-      if (targetLocId) {
-        await upsertEntityLocationOverrides(
-          db,
-          'product_locations',
-          'product_id',
-          effectiveBizId,
-          id,
-          [{ location_id: targetLocId, values: { track_stock: 0, stock: null, stock_status: 'InStock' } }],
-          PRODUCT_OVERRIDE_COLS
-        );
-      } else {
-        await db.execute(
-          'UPDATE product_locations SET track_stock = 0, stock = NULL, stock_status = "InStock", updated_at = NOW() WHERE product_id = ?',
-          [id]
-        );
-      }
+    const originTerminalId = resolveOriginTerminalId(req);
+    const resultsByLoc = [];
 
-      const originTerminalId = resolveOriginTerminalId(req);
-      const syncTrack = await markProductUpdatedForAllTerminals(
-        id,
-        effectiveBizId,
-        'updated',
-        { excludeTerminalId: originTerminalId, locationIds: affectedLocIds }
+    await conn.beginTransaction();
+    for (const locId of affectedLocIds) {
+      const [curRows] = await conn.execute(
+        'SELECT COALESCE(track_stock, 0) AS track_stock FROM product_locations WHERE product_id = ? AND location_id = ? LIMIT 1 FOR UPDATE',
+        [id, locId]
       );
-      const bId = syncTrack.businessId || effectiveBizId;
-      if (bId) {
-        try {
-          await db.execute(
-            `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [bId, movementLocId, id, req.user?.id || null, 'Adjustment', -(effectiveRow.stock || 0), effectiveRow.stock || 0, 0, notes || 'Disabled stock tracking']
-          );
-        } catch (smErr) {
-          console.error('Failed to log stock movement on adjustStock:', smErr.message);
-        }
-
-        if (affectedLocIds.length > 0) {
-          try {
-            emitToBusiness(bId, 'stock.updated', {
-              business_id: bId,
-              location_id: affectedLocIds[0],
-              location_ids: affectedLocIds,
-              ...(originTerminalId ? { origin_terminal_id: originTerminalId } : {}),
-              updates: [{
-                product_id: parseInt(id, 10),
-                stock: null,
-                track_stock: false,
-                stock_status: 'InStock',
-              }],
-            });
-          } catch (_) { }
-        } else {
-          console.warn(`[Products] Skipping stock.updated (disable tracking) emit for product ${id}: no affected locations.`);
-        }
+      let isTracking = Number(curRows[0]?.track_stock) === 1;
+      if (track_stock !== undefined && track_stock !== null) {
+        isTracking = Boolean(track_stock);
+      } else if (new_stock !== undefined && new_stock !== null && !isTracking) {
+        isTracking = true;
       }
 
+      const rec = await stockService.upsertStockRecord(conn, {
+        businessId: effectiveBizId,
+        locationId: locId,
+        productId: id,
+        variationId: null,
+        stock: isTracking ? new_stock : undefined,
+        adjustment: isTracking ? adjustment : undefined,
+        trackStock: isTracking,
+        terminalId: originTerminalId,
+        userId: req.user?.id || null,
+        notes: notes || (isTracking ? 'Manual adjustment' : 'Disabled stock tracking'),
+      });
+      resultsByLoc.push(rec);
+    }
+    await conn.commit();
+
+    const syncTrack = await markProductUpdatedForAllTerminals(
+      id,
+      effectiveBizId,
+      'updated',
+      { excludeTerminalId: originTerminalId, locationIds: affectedLocIds }
+    );
+    const bId = syncTrack.businessId || effectiveBizId;
+    const primaryRec = resultsByLoc[0];
+
+    if (!primaryRec.track_stock) {
+      if (bId && affectedLocIds.length > 0) {
+        try {
+          emitToBusiness(bId, 'stock.updated', {
+            business_id: bId,
+            location_id: affectedLocIds[0],
+            location_ids: affectedLocIds,
+            ...(originTerminalId ? { origin_terminal_id: originTerminalId } : {}),
+            updates: [{
+              product_id: parseInt(id, 10),
+              stock: null,
+              track_stock: false,
+              stock_status: 'InStock',
+            }],
+          });
+        } catch (_) { }
+      }
       return res.status(200).json({
         success: true,
         message: 'Stock tracking disabled successfully.',
@@ -2630,80 +2713,21 @@ async function adjustStock(req, res) {
       });
     }
 
-    let finalStock = effectiveRow.stock != null ? effectiveRow.stock : 0;
-    let qtyChanged = 0;
-    let changeType = 'Adjustment';
-
-    if (new_stock !== undefined && new_stock !== null) {
-      const parsedNew = Math.max(0, parseInt(new_stock, 10) || 0);
-      qtyChanged = parsedNew - (effectiveRow.stock || 0);
-      finalStock = parsedNew;
-      changeType = qtyChanged >= 0 ? 'Restock' : 'Adjustment';
-    } else if (adjustment !== undefined && adjustment !== null) {
-      const parsedAdj = parseInt(adjustment, 10) || 0;
-      qtyChanged = parsedAdj;
-      finalStock = Math.max(0, (effectiveRow.stock || 0) + parsedAdj);
-      changeType = parsedAdj >= 0 ? 'Restock' : 'Adjustment';
-    } else {
-      finalStock = effectiveRow.stock != null ? effectiveRow.stock : 0;
-    }
-
-    const newStockStatus = finalStock > 0 ? 'InStock' : 'OutOfStock';
-
-    if (targetLocId) {
-      await upsertEntityLocationOverrides(
-        db,
-        'product_locations',
-        'product_id',
-        effectiveBizId,
-        id,
-        [{ location_id: targetLocId, values: { track_stock: 1, stock: finalStock, stock_status: newStockStatus } }],
-        PRODUCT_OVERRIDE_COLS
-      );
-    } else {
-      await db.execute(
-        'UPDATE product_locations SET track_stock = 1, stock = ?, stock_status = ?, updated_at = NOW() WHERE product_id = ?',
-        [finalStock, newStockStatus, id]
-      );
-    }
-
-    const originTerminalId = resolveOriginTerminalId(req);
-    const syncTrack = await markProductUpdatedForAllTerminals(
-      id,
-      effectiveBizId,
-      'updated',
-      { excludeTerminalId: originTerminalId, locationIds: affectedLocIds }
-    );
-    const bId = syncTrack.businessId || effectiveBizId;
-    if (bId) {
+    if (bId && affectedLocIds.length > 0) {
       try {
-        await db.execute(
-          `INSERT INTO stock_movements (business_id, location_id, product_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [bId, movementLocId, id, req.user?.id || null, changeType, qtyChanged, effectiveRow.stock || 0, finalStock, notes || 'Manual adjustment']
-        );
-      } catch (smErr) {
-        console.error('Failed to log stock movement on adjustStock:', smErr.message);
-      }
-
-      if (affectedLocIds.length > 0) {
-        try {
-          emitToBusiness(bId, 'stock.updated', {
-            business_id: bId,
-            location_id: affectedLocIds[0],
-            location_ids: affectedLocIds,
-            ...(originTerminalId ? { origin_terminal_id: originTerminalId } : {}),
-            updates: [{
-              product_id: parseInt(id, 10),
-              stock: finalStock,
-              track_stock: true,
-              stock_status: newStockStatus,
-            }],
-          });
-        } catch (_) { }
-      } else {
-        console.warn(`[Products] Skipping stock.updated (adjust) emit for product ${id}: no affected locations.`);
-      }
+        emitToBusiness(bId, 'stock.updated', {
+          business_id: bId,
+          location_id: affectedLocIds[0],
+          location_ids: affectedLocIds,
+          ...(originTerminalId ? { origin_terminal_id: originTerminalId } : {}),
+          updates: [{
+            product_id: parseInt(id, 10),
+            stock: primaryRec.stock,
+            track_stock: true,
+            stock_status: primaryRec.stock_status,
+          }],
+        });
+      } catch (_) { }
     }
 
     const updatedStockOvJoin = targetLocId
@@ -2728,8 +2752,11 @@ async function adjustStock(req, res) {
       product: formatted,
     });
   } catch (error) {
+    try { await conn.rollback(); } catch (_) {}
     console.error('adjustStock error:', error);
-    return res.status(500).json({ success: false, message: 'Internal server error.' });
+    return res.status(500).json({ success: false, message: error.message || 'Internal server error.' });
+  } finally {
+    conn.release();
   }
 }
 

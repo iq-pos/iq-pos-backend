@@ -12,6 +12,7 @@ const {
   markProductUpdatedForAllTerminals,
   markEntitiesUpdatedForAllTerminals,
 } = require('../utils/productSyncTracker');
+const stockService = require('../services/stockService');
 
 function getBusinessId(req) {
   return String(
@@ -771,54 +772,30 @@ async function adjustVariationStock(req, res) {
 
     await conn.beginTransaction();
     const [varRows] = await conn.execute(
-      `SELECT pv.id, pv.product_id, pv.combination_label, pvl.id AS pvl_id, pvl.stock, pvl.track_stock, pvl.stock_status
+      `SELECT pv.id, pv.product_id
        FROM product_variations pv
-       LEFT JOIN product_variation_locations pvl ON pvl.variation_id = pv.id AND pvl.location_id = ?
        WHERE pv.id = ? AND pv.business_id = ? AND pv.is_deleted = 0
-       LIMIT 1 FOR UPDATE`,
-      [targetLocId, variationId, businessId]
+       LIMIT 1`,
+      [variationId, businessId]
     );
     if (varRows.length === 0) {
       await conn.rollback();
       return res.status(404).json({ success: false, message: 'Variation not found.' });
     }
-
     const vr = varRows[0];
-    const prevStock = parseInt(vr.stock, 10) || 0;
-    const newStock = Math.max(0, explicitStock !== null && !Number.isNaN(explicitStock) ? explicitStock : prevStock + change);
-    const newStatus = normalizeStockStatus(vr.stock_status, true, newStock);
 
-    if (vr.pvl_id) {
-      await conn.execute(
-        'UPDATE product_variation_locations SET track_stock = 1, stock = ?, stock_status = ?, updated_at = NOW() WHERE id = ?',
-        [newStock, newStatus, vr.pvl_id]
-      );
-    } else {
-      await conn.execute(
-        `INSERT INTO product_variation_locations
-           (business_id, product_id, variation_id, location_id, price, stock, track_stock, stock_status, status)
-         VALUES (?, ?, ?, ?, 0.00, ?, 1, ?, 'Active')`,
-        [businessId, vr.product_id, variationId, targetLocId, newStock, newStatus]
-      );
-    }
-
-    await conn.execute(
-      `INSERT INTO stock_movements
-         (business_id, location_id, product_id, variation_id, terminal_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-       VALUES (?, ?, ?, ?, ?, ?, 'Adjustment', ?, ?, ?, ?)`,
-      [
-        businessId,
-        targetLocId,
-        vr.product_id,
-        variationId,
-        getOriginTerminalId(req),
-        req.user?.id || null,
-        newStock - prevStock,
-        prevStock,
-        newStock,
-        String(req.body?.notes || `Manual adjustment (${vr.combination_label})`).slice(0, 255),
-      ]
-    );
+    const record = await stockService.upsertStockRecord(conn, {
+      businessId,
+      locationId: targetLocId,
+      productId: vr.product_id,
+      variationId,
+      stock: explicitStock,
+      adjustment: change,
+      trackStock: req.body?.track_stock !== undefined ? req.body.track_stock : true,
+      terminalId: getOriginTerminalId(req),
+      userId: req.user?.id || null,
+      notes: req.body?.notes || null,
+    });
 
     await conn.commit();
     try {
@@ -833,9 +810,9 @@ async function adjustVariationStock(req, res) {
       variation_id: variationId,
       product_id: Number(vr.product_id),
       location_id: targetLocId,
-      track_stock: true,
-      stock: newStock,
-      stock_status: newStatus,
+      track_stock: record.track_stock,
+      stock: record.stock,
+      stock_status: record.stock_status,
     });
   } catch (error) {
     try { await conn.rollback(); } catch (_) {}

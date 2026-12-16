@@ -539,6 +539,20 @@ async function hydrateLocationOverridesMap(
     ids
   );
 
+  // Pull centralized `stocks` for product_locations overrides
+  const prodStockMap = new Map();
+  if (junctionTable === 'product_locations' && ids.length > 0) {
+    const [stRows] = await runner.execute(
+      `SELECT product_id, location_id, stock
+         FROM stocks
+        WHERE product_id IN (${placeholders}) AND variation_scope_id = 0`,
+      ids
+    );
+    for (const sr of stRows) {
+      prodStockMap.set(`${sr.product_id}:${sr.location_id}`, Number(sr.stock));
+    }
+  }
+
   for (const r of rows) {
     const eid = Number(r.entity_id);
     if (!map.has(eid)) map.set(eid, []);
@@ -551,6 +565,17 @@ async function hydrateLocationOverridesMap(
     };
     for (const c of cleanCols) {
       entry[c] = r[c];
+    }
+    if (junctionTable === 'product_locations') {
+      const sKey = `${eid}:${entry.location_id}`;
+      const hasStockRow = prodStockMap.has(sKey);
+      const stockNum = hasStockRow ? prodStockMap.get(sKey) : 0;
+      const trackBool = Boolean(entry.track_stock === 1 || entry.track_stock === true);
+      entry.stock = stockNum;
+      entry.has_stock_record = hasStockRow;
+      if (trackBool) {
+        entry.stock_status = stockNum > 0 ? 'InStock' : 'OutOfStock';
+      }
     }
     map.get(eid).push(entry);
   }
@@ -751,7 +776,6 @@ async function attachLocationMetadata(
 
 const PRODUCT_OVERRIDE_COLS = [
   'price',
-  'stock',
   'track_stock',
   'stock_status',
   'label_printer_enabled',
@@ -831,14 +855,18 @@ function buildDefaultOverrideJoinSql(
  * for all location-scoped fields and `products` (`alias`) for master fields.
  */
 function buildEffectiveProductSelectSql(alias = 'p', ovAlias = 'pl_ov') {
+  const stockSubquery = `COALESCE((SELECT st_ov.stock FROM stocks st_ov WHERE st_ov.business_id = ${alias}.business_id AND st_ov.location_id = ${ovAlias}.location_id AND st_ov.product_id = ${alias}.id AND st_ov.variation_scope_id = 0 LIMIT 1), 0)`;
   return `${alias}.id, ${alias}.business_id, ${alias}.name, ${alias}.subtitle, ${alias}.category_id,
           ${alias}.sku, ${alias}.barcode, ${alias}.brand,
           COALESCE(${ovAlias}.price, 0.00) AS price,
-          COALESCE(${ovAlias}.stock, 0) AS stock,
+          ${stockSubquery} AS stock,
           COALESCE(${ovAlias}.track_stock, 0) AS track_stock,
           COALESCE(${ovAlias}.label_printer_enabled, 0) AS label_printer_enabled,
           COALESCE(${ovAlias}.status, 'Active') AS status,
-          COALESCE(${ovAlias}.stock_status, 'InStock') AS stock_status,
+          CASE WHEN COALESCE(${ovAlias}.track_stock, 0) = 1
+            THEN IF(${stockSubquery} > 0, 'InStock', 'OutOfStock')
+            ELSE COALESCE(${ovAlias}.stock_status, 'InStock')
+          END AS stock_status,
           ${alias}.image_url, ${alias}.product_type, ${alias}.has_variations, ${alias}.created_at,
           GREATEST(${alias}.updated_at, COALESCE(${ovAlias}.updated_at, ${alias}.updated_at)) AS updated_at,
           ${ovAlias}.serving_start_date AS serving_start_date,

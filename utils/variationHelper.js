@@ -445,10 +445,13 @@ async function saveProductVariationsTransactional(
       );
     }
 
-    // Upsert product_variation_locations
+    // Upsert product_variation_locations (`track_stock` / `price` / `status` config only)
+    // Mutable stock quantity lives exclusively in `stocks` table.
     const priceVal = Number.isFinite(Number(v?.price)) ? Math.max(0, Number(v.price)) : 0;
     const trackBool = parseBoolFlag(v?.track_stock, false);
-    const stockVal = trackBool ? Math.max(0, parseInt(v?.stock, 10) || 0) : 0;
+    const hasTopExplicitStock =
+      v?.stock !== undefined && v?.stock !== null && String(v.stock).trim() !== '';
+    const stockVal = hasTopExplicitStock ? Math.max(0, parseInt(v.stock, 10) || 0) : 0;
     const stockStatusVal = normalizeStockStatus(v?.stock_status, trackBool, stockVal);
     const statusVal = String(v?.status || 'Active').trim() === 'Inactive' ? 'Inactive' : 'Active';
 
@@ -462,7 +465,7 @@ async function saveProductVariationsTransactional(
 
     for (const targetLocId of effectiveWriteLocs) {
       const [existingLocRows] = await conn.execute(
-        'SELECT id, stock, track_stock FROM product_variation_locations WHERE variation_id = ? AND location_id = ? LIMIT 1',
+        'SELECT id, track_stock FROM product_variation_locations WHERE variation_id = ? AND location_id = ? LIMIT 1',
         [varId, targetLocId]
       );
       const ov = overrideByLoc.get(targetLocId);
@@ -476,13 +479,16 @@ async function saveProductVariationsTransactional(
 
       const lPrice = hasOv && ov.price !== undefined ? Math.max(0, Number(ov.price) || 0) : priceVal;
       const lTrack = hasOv && ov.track_stock !== undefined ? parseBoolFlag(ov.track_stock, false) : trackBool;
-      const lStock = lTrack
-        ? Math.max(0, parseInt(hasOv && ov.stock !== undefined ? ov.stock : stockVal, 10) || 0)
-        : 0;
+      const hasExplicitOvStock =
+        hasOv && ov.stock !== undefined && ov.stock !== null && String(ov.stock).trim() !== '';
+      const explicitStockProvided = hasExplicitOvStock || (!hasOv && hasTopExplicitStock);
+      const lStock = explicitStockProvided
+        ? Math.max(0, parseInt(hasExplicitOvStock ? ov.stock : stockVal, 10) || 0)
+        : null;
       const lStockStatus = normalizeStockStatus(
         hasOv && ov.stock_status !== undefined ? ov.stock_status : stockStatusVal,
         lTrack,
-        lStock
+        lStock ?? 0
       );
       const lStatus =
         String((hasOv && ov.status !== undefined ? ov.status : statusVal) || 'Active').trim() === 'Inactive'
@@ -491,55 +497,55 @@ async function saveProductVariationsTransactional(
 
       if (existingLocRows.length > 0) {
         const prevRow = existingLocRows[0];
-        const prevStock = parseInt(prevRow.stock, 10) || 0;
         await conn.execute(
           `UPDATE product_variation_locations
-           SET price = ?, stock = ?, track_stock = ?, stock_status = ?, status = ?, updated_at = NOW()
+           SET price = ?, track_stock = ?, stock_status = ?, status = ?, updated_at = NOW()
            WHERE id = ?`,
-          [lPrice, lStock, lTrack ? 1 : 0, lStockStatus, lStatus, prevRow.id]
+          [lPrice, lTrack ? 1 : 0, lStockStatus, lStatus, prevRow.id]
         );
-        if (lTrack && prevStock !== lStock) {
+      } else {
+        await conn.execute(
+          `INSERT INTO product_variation_locations
+             (business_id, product_id, variation_id, location_id, price, track_stock, stock_status, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [bId, pId, varId, targetLocId, lPrice, lTrack ? 1 : 0, lStockStatus, lStatus]
+        );
+      }
+
+      if (lTrack && lStock !== null) {
+        const [stRows] = await conn.execute(
+          `SELECT id, stock FROM stocks
+           WHERE business_id = ? AND location_id = ? AND product_id = ? AND variation_scope_id = ?
+           LIMIT 1 FOR UPDATE`,
+          [bId, targetLocId, pId, varId]
+        );
+        const existingSt = stRows[0] || null;
+        const prevStock = existingSt ? Number(existingSt.stock) : 0;
+        if (!existingSt) {
+          if (lStock > 0) {
+            await conn.execute(
+              `INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock)
+               VALUES (?, ?, ?, ?, ?)
+               ON DUPLICATE KEY UPDATE stock = VALUES(stock), updated_at = NOW()`,
+              [bId, targetLocId, pId, varId, lStock]
+            );
+            await conn.execute(
+              `INSERT INTO stock_movements
+                 (business_id, location_id, product_id, variation_id, terminal_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
+               VALUES (?, ?, ?, ?, ?, ?, 'Initial', ?, 0, ?, ?)`,
+              [bId, targetLocId, pId, varId, terminalId ?? null, actorUserId ?? null, lStock, lStock, `Initial stock for ${combinationLabel}`]
+            );
+          }
+        } else if (prevStock !== lStock) {
+          await conn.execute('UPDATE stocks SET stock = ?, updated_at = NOW() WHERE id = ?', [
+            lStock,
+            existingSt.id,
+          ]);
           await conn.execute(
             `INSERT INTO stock_movements
                (business_id, location_id, product_id, variation_id, terminal_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
              VALUES (?, ?, ?, ?, ?, ?, 'Adjustment', ?, ?, ?, ?)`,
-            [
-              bId,
-              targetLocId,
-              pId,
-              varId,
-              terminalId ?? null,
-              actorUserId ?? null,
-              lStock - prevStock,
-              prevStock,
-              lStock,
-              `Updated stock for ${combinationLabel}`,
-            ]
-          );
-        }
-      } else {
-        await conn.execute(
-          `INSERT INTO product_variation_locations
-             (business_id, product_id, variation_id, location_id, price, stock, track_stock, stock_status, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [bId, pId, varId, targetLocId, lPrice, lStock, lTrack ? 1 : 0, lStockStatus, lStatus]
-        );
-        if (lTrack && lStock > 0) {
-          await conn.execute(
-            `INSERT INTO stock_movements
-               (business_id, location_id, product_id, variation_id, terminal_id, user_id, change_type, quantity_changed, previous_stock, new_stock, notes)
-             VALUES (?, ?, ?, ?, ?, ?, 'Initial', ?, 0, ?, ?)`,
-            [
-              bId,
-              targetLocId,
-              pId,
-              varId,
-              terminalId ?? null,
-              actorUserId ?? null,
-              lStock,
-              lStock,
-              `Initial stock for ${combinationLabel}`,
-            ]
+            [bId, targetLocId, pId, varId, terminalId ?? null, actorUserId ?? null, lStock - prevStock, prevStock, lStock, `Updated stock for ${combinationLabel}`]
           );
         }
       }
@@ -641,12 +647,20 @@ async function attachVariationsToProducts(
            pv.sku, pv.barcode, pv.image_url, pv.is_default, pv.created_at, pv.updated_at,
            pvl_ov.location_id AS eff_location_id,
            COALESCE(pvl_ov.price, 0.00) AS price,
-           COALESCE(pvl_ov.stock, 0) AS stock,
+           COALESCE(st_v.stock, 0) AS stock,
            COALESCE(pvl_ov.track_stock, 0) AS track_stock,
-           COALESCE(pvl_ov.stock_status, 'InStock') AS stock_status,
+           CASE WHEN COALESCE(pvl_ov.track_stock, 0) = 1
+             THEN IF(COALESCE(st_v.stock, 0) > 0, 'InStock', 'OutOfStock')
+             ELSE COALESCE(pvl_ov.stock_status, 'InStock')
+           END AS stock_status,
            COALESCE(pvl_ov.status, 'Active') AS status
     FROM product_variations pv
     ${ovJoin.joinSql}
+    LEFT JOIN stocks st_v
+      ON st_v.business_id = pv.business_id
+     AND st_v.location_id = pvl_ov.location_id
+     AND st_v.product_id = pv.product_id
+     AND st_v.variation_scope_id = pv.id
     WHERE pv.product_id IN (${placeholders}) AND pv.is_deleted = 0
       ${bId ? 'AND pv.business_id = ?' : ''}
       ${activeOnly ? "AND COALESCE(pvl_ov.status, 'Active') = 'Active'" : ''}
@@ -706,9 +720,19 @@ async function attachVariationsToProducts(
     const vPlaceholders = variationIds.map(() => '?').join(', ');
     const [ovRows] = await runner.execute(
       `SELECT pvl.variation_id, pvl.location_id, l.name AS location_name, l.location_code,
-              pvl.price, pvl.stock, pvl.track_stock, pvl.stock_status, pvl.status
+              pvl.price, COALESCE(st_ov.stock, 0) AS stock, pvl.track_stock,
+              CASE WHEN COALESCE(pvl.track_stock, 0) = 1
+                THEN IF(COALESCE(st_ov.stock, 0) > 0, 'InStock', 'OutOfStock')
+                ELSE COALESCE(pvl.stock_status, 'InStock')
+              END AS stock_status,
+              pvl.status
        FROM product_variation_locations pvl
        JOIN locations l ON l.id = pvl.location_id
+       LEFT JOIN stocks st_ov
+         ON st_ov.business_id = pvl.business_id
+        AND st_ov.location_id = pvl.location_id
+        AND st_ov.product_id = pvl.product_id
+        AND st_ov.variation_scope_id = pvl.variation_id
        WHERE pvl.variation_id IN (${vPlaceholders})
        ORDER BY l.is_default DESC, l.id ASC`,
       variationIds
@@ -832,13 +856,21 @@ async function findVariationByScanCode(
             pv.image_url, pv.is_default,
             pvl_ov.location_id AS eff_location_id,
             COALESCE(pvl_ov.price, 0.00) AS price,
-            COALESCE(pvl_ov.stock, 0) AS stock,
+            COALESCE(st_v.stock, 0) AS stock,
             COALESCE(pvl_ov.track_stock, 0) AS track_stock,
-            COALESCE(pvl_ov.stock_status, 'InStock') AS stock_status,
+            CASE WHEN COALESCE(pvl_ov.track_stock, 0) = 1
+              THEN IF(COALESCE(st_v.stock, 0) > 0, 'InStock', 'OutOfStock')
+              ELSE COALESCE(pvl_ov.stock_status, 'InStock')
+            END AS stock_status,
             COALESCE(pvl_ov.status, 'Active') AS status
      FROM product_variations pv
      JOIN products p ON pv.product_id = p.id
      ${ovJoin.joinSql}
+     LEFT JOIN stocks st_v
+       ON st_v.business_id = pv.business_id
+      AND st_v.location_id = pvl_ov.location_id
+      AND st_v.product_id = pv.product_id
+      AND st_v.variation_scope_id = pv.id
      WHERE pv.business_id = ? AND pv.is_deleted = 0
        AND (LOWER(pv.barcode) = LOWER(?) OR LOWER(pv.sku) = LOWER(?))
        ${prodLocCheck}
