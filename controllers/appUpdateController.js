@@ -1,7 +1,7 @@
 const { Readable } = require('stream');
 
-const DEFAULT_GITHUB_OWNER = 'santhoshsivan-23';
-const DEFAULT_GITHUB_REPO = 'iq-restaurant-pos';
+const DEFAULT_GITHUB_OWNER = 'iq-pos';
+const DEFAULT_GITHUB_REPO = 'iq-pos-app';
 
 function getGitHubRepoConfig() {
   const owner = (process.env.GITHUB_UPDATE_OWNER || DEFAULT_GITHUB_OWNER).trim();
@@ -48,34 +48,67 @@ function parseSemanticVersion(rawTag) {
   };
 }
 
+function normalizePlatform(rawPlatform) {
+  const value = String(rawPlatform || 'android').trim().toLowerCase();
+  if (value === 'windows' || value === 'win' || value === 'win32' || value === 'win64') {
+    return 'windows';
+  }
+  return 'android';
+}
+
 /**
- * Selects the Android `.apk` asset from a GitHub release's `assets` list.
- * When multiple APKs are present, prefers an asset matching `appTarget` (default `pos`).
+ * Selects the installable release asset from a GitHub release's `assets` list
+ * for the requested platform (`android` -> `.apk`, `windows` -> `.exe` / `.msix`).
+ * When multiple assets match, prefers an asset matching `appTarget` (default `pos`).
  */
-function selectApkAsset(assets, appTarget = 'pos') {
+function selectReleaseAsset(assets, { platform = 'android', appTarget = 'pos' } = {}) {
   if (!Array.isArray(assets) || assets.length === 0) return null;
 
-  const validApks = assets.filter((asset) => {
+  const targetPlatform = normalizePlatform(platform);
+  const validAssets = assets.filter((asset) => {
     if (!asset || typeof asset !== 'object') return false;
     const name = String(asset.name || '').trim().toLowerCase();
     const url = String(asset.browser_download_url || '').trim();
     const state = String(asset.state || 'uploaded').trim().toLowerCase();
-    return name.endsWith('.apk') && url.length > 0 && state !== 'starter';
+    if (url.length === 0 || state === 'starter') return false;
+    if (targetPlatform === 'windows') {
+      return name.endsWith('.exe') || name.endsWith('.msix');
+    }
+    return name.endsWith('.apk');
   });
 
-  if (validApks.length === 0) return null;
-  if (validApks.length === 1) return validApks[0];
+  if (validAssets.length === 0) return null;
 
   const target = String(appTarget || 'pos').trim().toLowerCase();
-  const preferred = validApks.find((asset) => {
+  const targetFiltered = validAssets.filter((asset) => {
     const name = String(asset.name || '').toLowerCase();
     if (target === 'subterminal') {
       return name.includes('subterminal') || name.includes('waiter');
     }
     return !name.includes('subterminal');
   });
+  const pool = targetFiltered.length > 0 ? targetFiltered : validAssets;
 
-  return preferred || validApks[0];
+  if (targetPlatform === 'windows') {
+    const setupExe = pool.find((asset) => {
+      const name = String(asset.name || '').toLowerCase();
+      return name.endsWith('.exe') && name.includes('setup');
+    });
+    if (setupExe) return setupExe;
+
+    const anyExe = pool.find((asset) => String(asset.name || '').toLowerCase().endsWith('.exe'));
+    if (anyExe) return anyExe;
+  }
+
+  return pool[0];
+}
+
+/**
+ * Selects the Android `.apk` asset from a GitHub release's `assets` list.
+ * When multiple APKs are present, prefers an asset matching `appTarget` (default `pos`).
+ */
+function selectApkAsset(assets, appTarget = 'pos') {
+  return selectReleaseAsset(assets, { platform: 'android', appTarget });
 }
 
 function buildGitHubHeaders(token, accept = 'application/vnd.github+json') {
@@ -129,8 +162,29 @@ function createGetLatestReleaseHandler({ fetchImpl = globalThis.fetch } = {}) {
         }
       } catch (_) {}
 
-      // GitHub returns 404 for private repos when no valid token is supplied
-      if (!token && (response.status === 401 || response.status === 403 || response.status === 404)) {
+      // GitHub returns 404 for private repos without a token, AND for public repos
+      // that have no published releases yet. Probe the repo endpoint when !token
+      // on 404 so public repos with 0 releases return RELEASE_NOT_FOUND cleanly.
+      if (!token && response.status === 404) {
+        let isPublicRepo = false;
+        try {
+          const repoMetaUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+          const repoRes = await fetchImpl(repoMetaUrl, {
+            method: 'GET',
+            headers: buildGitHubHeaders(''),
+          });
+          isPublicRepo = Boolean(repoRes && repoRes.ok);
+        } catch (_) {}
+
+        if (!isPublicRepo) {
+          return res.status(503).json({
+            success: false,
+            code: 'GITHUB_AUTH_REQUIRED',
+            message:
+              'Private repository access requires GITHUB_TOKEN to be configured on the backend server.',
+          });
+        }
+      } else if (!token && (response.status === 401 || response.status === 403)) {
         return res.status(503).json({
           success: false,
           code: 'GITHUB_AUTH_REQUIRED',
@@ -191,20 +245,32 @@ function createGetLatestReleaseHandler({ fetchImpl = globalThis.fetch } = {}) {
       });
     }
 
+    const platform = normalizePlatform(req.query?.platform);
     const appTarget = req.query?.app ? String(req.query.app) : 'pos';
-    const apkAsset = selectApkAsset(release.assets, appTarget);
-    if (!apkAsset || !apkAsset.id) {
+    const releaseAsset = selectReleaseAsset(release.assets, { platform, appTarget });
+    if (!releaseAsset || !releaseAsset.id) {
       return res.status(422).json({
         success: false,
-        code: 'NO_APK_ASSET',
-        message: `Release ${tagName} does not contain an installable APK asset.`,
+        code: platform === 'windows' ? 'NO_INSTALLER_ASSET' : 'NO_APK_ASSET',
+        message:
+          platform === 'windows'
+            ? `Release ${tagName} does not contain an installable Windows installer (.exe/.msix) asset.`
+            : `Release ${tagName} does not contain an installable APK asset.`,
         tag_name: tagName,
         version: semver.normalized,
+        platform,
       });
     }
 
+    const proxySuffix = platform === 'windows' ? '?platform=windows' : '';
+    const defaultContentType =
+      platform === 'windows'
+        ? 'application/octet-stream'
+        : 'application/vnd.android.package-archive';
+
     return res.status(200).json({
       success: true,
+      platform,
       tag_name: tagName,
       version: semver.normalized,
       build_code: semver.buildCode,
@@ -214,12 +280,12 @@ function createGetLatestReleaseHandler({ fetchImpl = globalThis.fetch } = {}) {
       prerelease: Boolean(release.prerelease),
       assets: [
         {
-          id: apkAsset.id,
-          name: String(apkAsset.name),
-          size: Number(apkAsset.size) || 0,
-          content_type: apkAsset.content_type || 'application/vnd.android.package-archive',
-          browser_download_url: String(apkAsset.browser_download_url),
-          proxy_download_path: `/api/app-update/download/${apkAsset.id}`,
+          id: releaseAsset.id,
+          name: String(releaseAsset.name),
+          size: Number(releaseAsset.size) || 0,
+          content_type: releaseAsset.content_type || defaultContentType,
+          browser_download_url: String(releaseAsset.browser_download_url),
+          proxy_download_path: `/api/app-update/download/${releaseAsset.id}${proxySuffix}`,
         },
       ],
     });
@@ -298,17 +364,27 @@ function createDownloadAssetHandler({ fetchImpl = globalThis.fetch } = {}) {
       });
     }
 
+    const platform = normalizePlatform(req.query?.platform);
     const contentLength = upstreamRes.headers.get('content-length');
     const contentDisposition = upstreamRes.headers.get('content-disposition');
+    const isWindowsInstaller =
+      platform === 'windows' ||
+      Boolean(contentDisposition && /\.(exe|msix)\b/i.test(contentDisposition));
 
     res.status(200);
-    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader(
+      'Content-Type',
+      isWindowsInstaller
+        ? 'application/octet-stream'
+        : 'application/vnd.android.package-archive'
+    );
     if (contentLength) {
       res.setHeader('Content-Length', contentLength);
     }
     res.setHeader(
       'Content-Disposition',
-      contentDisposition || `attachment; filename="iq-pos-update-${rawAssetId}.apk"`
+      contentDisposition ||
+        `attachment; filename="iq-pos-update-${rawAssetId}.${isWindowsInstaller ? 'exe' : 'apk'}"`
     );
 
     const nodeStream =
@@ -336,8 +412,10 @@ function createDownloadAssetHandler({ fetchImpl = globalThis.fetch } = {}) {
 module.exports = {
   DEFAULT_GITHUB_OWNER,
   DEFAULT_GITHUB_REPO,
+  normalizePlatform,
   parseSemanticVersion,
   selectApkAsset,
+  selectReleaseAsset,
   createGetLatestReleaseHandler,
   createDownloadAssetHandler,
   getLatestRelease: createGetLatestReleaseHandler(),

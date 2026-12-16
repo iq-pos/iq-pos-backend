@@ -126,47 +126,47 @@ async function getAllEmailConfigs(req, res) {
         b.business_id,
         COALESCE(NULLIF(b.company_name, ''), b.owner_name, b.business_id) AS business_name,
         COALESCE(NULLIF(b.industry, ''), 'Hospitality') AS business_type,
-        COALESCE(NULLIF(b.owner_name, ''), u.username, 'Owner') AS owner_name,
+        COALESCE(NULLIF(b.owner_name, ''), MAX(u.username), 'Owner') AS owner_name,
         b.email AS business_contact_email,
         COALESCE(b.status, 'Active') AS business_status,
-        e.id AS email_sender_id,
-        e.sender_email,
-        e.client_id,
-        CASE WHEN e.client_secret_encrypted IS NOT NULL AND TRIM(e.client_secret_encrypted) != '' THEN 1 ELSE 0 END AS client_secret_configured,
-        CASE WHEN e.refresh_token_encrypted IS NOT NULL AND TRIM(e.refresh_token_encrypted) != '' THEN 1 ELSE 0 END AS refresh_token_configured,
-        COALESCE(e.is_connected, 0) AS is_connected,
-        COALESCE(e.status, 'Inactive') AS sender_status,
-        e.last_tested_at,
-        e.updated_at
+        MAX(e.id) AS email_sender_id,
+        MAX(e.sender_email) AS sender_email,
+        MAX(e.client_id) AS client_id,
+        MAX(CASE WHEN e.client_secret_encrypted IS NOT NULL AND TRIM(e.client_secret_encrypted) != '' THEN 1 ELSE 0 END) AS client_secret_configured,
+        MAX(CASE WHEN e.refresh_token_encrypted IS NOT NULL AND TRIM(e.refresh_token_encrypted) != '' THEN 1 ELSE 0 END) AS refresh_token_configured,
+        COALESCE(MAX(e.is_connected), 0) AS is_connected,
+        COALESCE(MAX(e.status), 'Inactive') AS sender_status,
+        MAX(e.last_tested_at) AS last_tested_at,
+        MAX(e.updated_at) AS updated_at
       FROM businesses b
       LEFT JOIN users u ON u.business_id = b.business_id AND u.role = 'Admin'
       LEFT JOIN email_senders e ON e.business_id = b.business_id COLLATE utf8mb4_unicode_ci
-      GROUP BY b.business_id
+      GROUP BY b.id
       ORDER BY b.created_at DESC
     `;
 
     const userFallbackQuery = `
       SELECT
         u.business_id,
-        COALESCE(NULLIF(u.company_name, ''), u.username) AS business_name,
-        COALESCE(NULLIF(u.industry, ''), 'Hospitality') AS business_type,
-        COALESCE(NULLIF(u.owner_name, ''), u.username) AS owner_name,
-        u.email AS business_contact_email,
+        MAX(COALESCE(NULLIF(u.company_name, ''), u.username)) AS business_name,
+        MAX(COALESCE(NULLIF(u.industry, ''), 'Hospitality')) AS business_type,
+        MAX(COALESCE(NULLIF(u.owner_name, ''), u.username)) AS owner_name,
+        MAX(u.email) AS business_contact_email,
         'Active' AS business_status,
-        e.id AS email_sender_id,
-        e.sender_email,
-        e.client_id,
-        CASE WHEN e.client_secret_encrypted IS NOT NULL AND TRIM(e.client_secret_encrypted) != '' THEN 1 ELSE 0 END AS client_secret_configured,
-        CASE WHEN e.refresh_token_encrypted IS NOT NULL AND TRIM(e.refresh_token_encrypted) != '' THEN 1 ELSE 0 END AS refresh_token_configured,
-        COALESCE(e.is_connected, 0) AS is_connected,
-        COALESCE(e.status, 'Inactive') AS sender_status,
-        e.last_tested_at,
-        e.updated_at
+        MAX(e.id) AS email_sender_id,
+        MAX(e.sender_email) AS sender_email,
+        MAX(e.client_id) AS client_id,
+        MAX(CASE WHEN e.client_secret_encrypted IS NOT NULL AND TRIM(e.client_secret_encrypted) != '' THEN 1 ELSE 0 END) AS client_secret_configured,
+        MAX(CASE WHEN e.refresh_token_encrypted IS NOT NULL AND TRIM(e.refresh_token_encrypted) != '' THEN 1 ELSE 0 END) AS refresh_token_configured,
+        COALESCE(MAX(e.is_connected), 0) AS is_connected,
+        COALESCE(MAX(e.status), 'Inactive') AS sender_status,
+        MAX(e.last_tested_at) AS last_tested_at,
+        MAX(e.updated_at) AS updated_at
       FROM users u
       LEFT JOIN email_senders e ON e.business_id = u.business_id COLLATE utf8mb4_unicode_ci
       WHERE u.role = 'Admin' OR u.company_name IS NOT NULL
       GROUP BY u.business_id
-      ORDER BY u.created_at DESC
+      ORDER BY MAX(u.created_at) DESC
     `;
 
     let rows;

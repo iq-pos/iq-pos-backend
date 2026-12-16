@@ -2160,15 +2160,18 @@ async function ensureMandatoryBusinessIdSchema() {
       )
       SELECT 
         u.business_id,
-        COALESCE(NULLIF(u.company_name, ''), u.username) AS company_name,
-        COALESCE(NULLIF(u.owner_name, ''), u.username) AS owner_name,
-        u.email,
-        u.phone,
-        COALESCE(NULLIF(u.industry, ''), 'Hospitality') AS industry,
-        u.address, u.addr_line1, u.addr_line2, u.logo_path,
-        ${userStatusSelect} AS status,
-        u.customer_id,
-        u.created_at
+        MAX(COALESCE(NULLIF(u.company_name, ''), u.username)) AS company_name,
+        MAX(COALESCE(NULLIF(u.owner_name, ''), u.username)) AS owner_name,
+        MAX(u.email) AS email,
+        MAX(u.phone) AS phone,
+        MAX(COALESCE(NULLIF(u.industry, ''), 'Hospitality')) AS industry,
+        MAX(u.address) AS address,
+        MAX(u.addr_line1) AS addr_line1,
+        MAX(u.addr_line2) AS addr_line2,
+        MAX(u.logo_path) AS logo_path,
+        MAX(${userStatusSelect}) AS status,
+        MAX(u.customer_id) AS customer_id,
+        MIN(u.created_at) AS created_at
       FROM users u
       WHERE (u.role = 'Admin' OR u.company_name IS NOT NULL)
         AND u.business_id IS NOT NULL AND u.business_id != ''
