@@ -14,8 +14,6 @@ const {
   getAllCreditTransactions,
   updateCustomerProfile,
   getCustomerOrders,
-  getCustomerLocation,
-  updateCustomerLocation,
 } = require('../controllers/customerController');
 
 // Customer Public / Session endpoints
@@ -23,8 +21,6 @@ router.get('/settings', getCustomerSettings);
 router.post('/register', registerCustomer);
 router.post('/login', loginCustomer);
 router.get('/me', getCustomerMe);
-router.get('/location', getCustomerLocation);
-router.put('/location', updateCustomerLocation);
 router.get('/orders', getCustomerOrders);
 router.put('/profile', updateCustomerProfile);
 router.put('/:id', updateCustomerProfile);

@@ -19,10 +19,6 @@ const {
   extractRawLocationId,
   isAllLocationsToken,
 } = require('../utils/locationValidator');
-const {
-  extractValidLatLngPair,
-  validateCoordinatePairInput,
-} = require('../utils/geoValidator');
 
 async function resolvePublicCustomerLocationId(req, businessId) {
   if (req?.locationScope === 'single' && req.locationId) return Number(req.locationId);
@@ -84,14 +80,11 @@ function normalizeOptionalAddress(raw) {
 }
 
 function formatCustomerProfile(row, fallbackBusinessId = null) {
-  const coords = extractValidLatLngPair(row.latitude, row.longitude);
   const out = {
     ...row,
     dob: row.dob ? String(row.dob).slice(0, 10) : null,
     email: row.email || null,
     address: row.address || null,
-    latitude: coords.latitude,
-    longitude: coords.longitude,
     credits: parseFloat(row.credits || 0),
     points: parseInt(row.points || 0, 10),
   };
@@ -201,7 +194,7 @@ async function registerCustomer(req, res) {
 
     // Check if phone number is already registered under this business
     const [existing] = await db.execute(
-      'SELECT id, name, phone, business_id, password_hash, dob, email, address, latitude, longitude, credits, points, status FROM customers WHERE phone = ? AND (business_id = ? OR business_id IS NULL) LIMIT 1',
+      'SELECT id, name, phone, business_id, password_hash, dob, email, address, credits, points, status FROM customers WHERE phone = ? AND (business_id = ? OR business_id IS NULL) LIMIT 1',
       [trimmedPhone, businessId]
     );
     if (existing.length > 0) {
@@ -251,8 +244,6 @@ async function registerCustomer(req, res) {
               dob: nextDob,
               email: nextEmail,
               address: nextAddress,
-              latitude: existingRow.latitude ?? null,
-              longitude: existingRow.longitude ?? null,
               credits: existingRow.credits,
               points: existingRow.points,
               status: existingRow.status,
@@ -278,15 +269,6 @@ async function registerCustomer(req, res) {
     }
     const addrNorm = normalizeOptionalAddress(address);
 
-    let coordUpdate = null;
-    if (latitude !== undefined || longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(latitude, longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      coordUpdate = coordCheck;
-    }
-
     const [result] = await db.execute(
       'INSERT INTO customers (name, phone, password_hash, dob, email, address, credits, status, business_id) VALUES (?, ?, ?, ?, ?, ?, 0.00, ?, ?)',
       [trimmedName, trimmedPhone, passwordHash, dobNorm.value ?? null, emailNorm.value ?? null, addrNorm.value ?? null, 'Active', businessId]
@@ -311,8 +293,6 @@ async function registerCustomer(req, res) {
         dob: dobNorm.value ?? null,
         email: emailNorm.value ?? null,
         address: addrNorm.value ?? null,
-        latitude: null,
-        longitude: null,
         credits: 0.0,
         points: 0,
         status: 'Active',
@@ -369,7 +349,7 @@ async function loginCustomer(req, res) {
     const registerWithPasswordVal = await getSettingValue(db, REGISTER_WITH_PASSWORD_KEY, 'false', businessId, pubLocId);
     const isPasswordRequired = isDeliveryChannel || registerWithPasswordVal === 'true' || registerWithPasswordVal === '1';
 
-    let selectSql = "SELECT id, name, phone, password_hash, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, credits, points, status, business_id FROM customers WHERE phone = ?";
+    let selectSql = "SELECT id, name, phone, password_hash, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, business_id FROM customers WHERE phone = ?";
     const selectParams = [trimmedPhone];
     if (businessId) {
       selectSql += ' AND (business_id = ? OR business_id IS NULL)';
@@ -405,8 +385,6 @@ async function loginCustomer(req, res) {
             dob: null,
             email: null,
             address: null,
-            latitude: null,
-            longitude: null,
             credits: 0.0,
             points: 0,
             status: 'Active',
@@ -474,8 +452,6 @@ async function loginCustomer(req, res) {
           dob: customer.dob,
           email: customer.email,
           address: customer.address,
-          latitude: customer.latitude,
-          longitude: customer.longitude,
           credits: customer.credits,
           points: customer.points,
           status: customer.status,
@@ -518,7 +494,7 @@ async function getCustomerMe(req, res) {
     }
 
     const [rows] = await db.execute(
-      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, credits, points, status, created_at FROM customers WHERE id = ? LIMIT 1",
+      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, created_at FROM customers WHERE id = ? LIMIT 1",
       [payload.id]
     );
 
@@ -578,7 +554,6 @@ async function getAllCustomers(req, res) {
     const [customers] = await db.execute(
       `SELECT c.id, c.business_id, c.name, c.phone,
               DATE_FORMAT(c.dob, '%Y-%m-%d') AS dob, c.email, c.address,
-              c.latitude, c.longitude,
               c.credits, c.points, c.status,
               (c.password_hash IS NOT NULL AND c.password_hash != '') AS has_password,
               c.created_at, c.updated_at 
@@ -755,8 +730,6 @@ async function addCustomer(req, res) {
         dob: dobNorm.value ?? null,
         email: emailNorm.value ?? null,
         address: addrNorm.value ?? null,
-        latitude: null,
-        longitude: null,
         credits: 0.0,
         points: 0,
         status: statusVal,
@@ -1089,7 +1062,7 @@ async function updateCustomerProfile(req, res) {
       });
     }
 
-    const { name, phone, status, dob, email, address, latitude, longitude } = req.body || {};
+    const { name, phone, status, dob, email, address } = req.body || {};
 
     const rawBiz = (req.businessId || resolveBusinessIdFromReq(req));
     let businessId = null;
@@ -1104,7 +1077,7 @@ async function updateCustomerProfile(req, res) {
       businessId = String(bizValidation.businessId).trim();
     }
 
-    let currentSql = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude FROM customers WHERE id = ?";
+    let currentSql = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address FROM customers WHERE id = ?";
     const currentParams = [customerId];
     if (businessId) {
       currentSql += ' AND (business_id = ? OR business_id IS NULL)';
@@ -1146,15 +1119,6 @@ async function updateCustomerProfile(req, res) {
     }
     const addrNorm = normalizeOptionalAddress(address);
 
-    let coordUpdate = null;
-    if (latitude !== undefined || longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(latitude, longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      coordUpdate = coordCheck;
-    }
-
     // Check if phone number is already registered to another customer within this business
     let dupQuery = 'SELECT id FROM customers WHERE phone = ? AND id != ?';
     const dupParams = [trimmedPhone, customerId];
@@ -1188,10 +1152,6 @@ async function updateCustomerProfile(req, res) {
       setClauses.push('address = ?');
       updateParams.push(addrNorm.value);
     }
-    if (coordUpdate) {
-      setClauses.push('latitude = ?', 'longitude = ?');
-      updateParams.push(coordUpdate.latitude, coordUpdate.longitude);
-    }
     if (isStaffUser && status !== undefined && (status === 'Active' || status === 'Inactive')) {
       setClauses.push('status = ?');
       updateParams.push(status);
@@ -1206,7 +1166,7 @@ async function updateCustomerProfile(req, res) {
     await db.execute(updateQuery, updateParams);
 
     // Fetch updated record
-    let fetchQuery = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, credits, points, status, business_id, created_at, updated_at FROM customers WHERE id = ?";
+    let fetchQuery = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, business_id, created_at, updated_at FROM customers WHERE id = ?";
     const fetchParams = [customerId];
     if (businessId) {
       fetchQuery += ' AND (business_id = ? OR business_id IS NULL)';
@@ -1429,136 +1389,5 @@ async function getCustomerOrders(req, res) {
   }
 }
 
-async function resolveAuthenticatedCustomerForLocation(req, res) {
-  const rawBiz = req.businessId || resolveBusinessIdFromReq(req);
-  if (!rawBiz) {
-    res.status(400).json({ success: false, message: 'Business ID is required.' });
-    return null;
-  }
-  const bizValidation = await validateBusinessId(rawBiz);
-  if (!bizValidation.valid) {
-    res.status(400).json({ success: false, message: bizValidation.message });
-    return null;
-  }
-  const businessId = String(bizValidation.businessId).trim();
-
-  const authHeader = req.headers.authorization || '';
-  const [scheme, token] = authHeader.split(' ');
-  if (scheme !== 'Bearer' || !token) {
-    res.status(401).json({ success: false, message: 'Customer authentication required.' });
-    return null;
-  }
-
-  let payload;
-  try {
-    payload = jwt.verify(token, JWT_SECRET);
-  } catch (_) {
-    res.status(401).json({ success: false, message: 'Session expired or invalid.' });
-    return null;
-  }
-
-  if (!payload || !payload.id || payload.role || (payload.type && payload.type !== 'customer')) {
-    res.status(401).json({ success: false, message: 'Customer authentication required.' });
-    return null;
-  }
-
-  const tokenCustomerId = parseInt(payload.id, 10);
-  if (!tokenCustomerId || isNaN(tokenCustomerId)) {
-    res.status(401).json({ success: false, message: 'Invalid customer session.' });
-    return null;
-  }
-
-  if (req.body?.customer_id !== undefined && parseInt(req.body.customer_id, 10) !== tokenCustomerId) {
-    res.status(403).json({ success: false, message: 'You can only update your own delivery location.' });
-    return null;
-  }
-
-  const [rows] = await db.execute(
-    "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, credits, points, status, created_at, updated_at FROM customers WHERE id = ? LIMIT 1",
-    [tokenCustomerId]
-  );
-  if (rows.length === 0) {
-    res.status(404).json({ success: false, message: 'Customer account not found.' });
-    return null;
-  }
-
-  const customer = rows[0];
-  if (customer.business_id && String(customer.business_id).trim() !== businessId) {
-    res.status(403).json({ success: false, message: 'Customer does not belong to this business.' });
-    return null;
-  }
-  if (customer.status === 'Inactive') {
-    res.status(403).json({ success: false, message: 'Your customer account is inactive.' });
-    return null;
-  }
-
-  return { customer, businessId };
-}
-
-/**
- * GET /api/customer/location
- * Retrieve authenticated customer's saved latitude & longitude.
- */
-async function getCustomerLocation(req, res) {
-  try {
-    const auth = await resolveAuthenticatedCustomerForLocation(req, res);
-    if (!auth) return;
-    const { customer, businessId } = auth;
-    const coords = extractValidLatLngPair(customer.latitude, customer.longitude);
-    return res.status(200).json({
-      success: true,
-      customer_id: Number(customer.id),
-      business_id: businessId,
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      address: customer.address || null,
-    });
-  } catch (error) {
-    console.error('getCustomerLocation error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to retrieve customer location.' });
-  }
-}
-
-/**
- * PUT /api/customer/location
- * Save or update authenticated customer's latitude & longitude on the existing `customers` record.
- */
-async function updateCustomerLocation(req, res) {
-  try {
-    const auth = await resolveAuthenticatedCustomerForLocation(req, res);
-    if (!auth) return;
-    const { customer, businessId } = auth;
-
-    const coordCheck = validateCoordinatePairInput(req.body?.latitude, req.body?.longitude);
-    if (!coordCheck.valid) {
-      return res.status(400).json({ success: false, message: coordCheck.message });
-    }
-
-    await db.execute(
-      'UPDATE customers SET latitude = ?, longitude = ?, updated_at = NOW() WHERE id = ? AND (business_id = ? OR business_id IS NULL)',
-      [coordCheck.latitude, coordCheck.longitude, customer.id, businessId]
-    );
-
-    const [rows] = await db.execute(
-      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, credits, points, status, created_at, updated_at FROM customers WHERE id = ? LIMIT 1",
-      [customer.id]
-    );
-    const updatedCustomer = formatCustomerProfile(rows[0], businessId);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Delivery location saved successfully.',
-      latitude: updatedCustomer.latitude,
-      longitude: updatedCustomer.longitude,
-      customer: updatedCustomer,
-    });
-  } catch (error) {
-    console.error('updateCustomerLocation error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to save customer location.' });
-  }
-}
-
 module.exports.updateCustomerProfile = updateCustomerProfile;
 module.exports.getCustomerOrders = getCustomerOrders;
-module.exports.getCustomerLocation = getCustomerLocation;
-module.exports.updateCustomerLocation = updateCustomerLocation;

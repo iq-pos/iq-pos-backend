@@ -23,12 +23,6 @@ function requireAuth(req, res, next) {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    if (payload.type === 'customer' || payload.type === 'delivery_partner') {
-      return res.status(401).json({
-        success: false,
-        message: 'Staff authentication required.',
-      });
-    }
     req.user = {
       id: payload.id,
       business_id: payload.business_id,

@@ -15,7 +15,6 @@ const {
   extractRawLocationId,
   isAllLocationsToken,
 } = require('../utils/locationValidator');
-const { extractValidLatLngPair } = require('../utils/geoValidator');
 
 const MODULE_KEYS = [
   'module_dine_in',
@@ -72,8 +71,7 @@ async function resolveAccountLocation(req, businessId) {
     const parsedId = parseInt(rawLoc, 10);
     if (Number.isFinite(parsedId) && parsedId > 0 && String(parsedId) === String(rawLoc).trim()) {
       const [rows] = await db.execute(
-        `SELECT id, business_id, location_code, name, address, addr_line1, addr_line2,
-                city, state, postal_code, country, latitude, longitude, is_default, status,
+        `SELECT id, business_id, location_code, name, is_default, status,
                 expiration_date, renewal_date, COALESCE(renewal_status, 'None') AS renewal_status,
                 COALESCE(module_dine_in, 0) AS module_dine_in,
                 COALESCE(module_quick_sale, 1) AS module_quick_sale,
@@ -129,13 +127,7 @@ async function findAccountById(id, req = null) {
 
   const loc = await resolveAccountLocation(req, account.business_id);
   const flags = extractModuleFlags(loc);
-  const locCoords = extractValidLatLngPair(loc?.latitude, loc?.longitude);
   account.location_id = loc ? Number(loc.id) : null;
-  account.location_name = loc ? (loc.name || null) : null;
-  account.location_code = loc ? (loc.location_code || null) : null;
-  account.location_address = loc ? (loc.address || null) : null;
-  account.location_latitude = locCoords.latitude;
-  account.location_longitude = locCoords.longitude;
   account.expiration_date = loc ? toDateString(loc.expiration_date) : null;
   account.renewal_date = loc ? toDateString(loc.renewal_date) : null;
   account.renewal_status = loc ? (loc.renewal_status || 'None') : 'None';

@@ -3,7 +3,6 @@ const db = require('../config/db');
 const LOCATION_SELECT_FIELDS = `
   id, business_id, location_code, name, email, phone, address,
   addr_line1, addr_line2, city, state, postal_code, country,
-  latitude, longitude,
   timezone, is_default, status,
   expiration_date, renewal_date, renewal_status,
   module_dine_in, module_quick_sale, module_analytics_dashboard,
@@ -16,7 +15,6 @@ const LOCATION_SELECT_FIELDS = `
 const LOCATION_SELECT_FIELDS_L = `
   l.id, l.business_id, l.location_code, l.name, l.email, l.phone, l.address,
   l.addr_line1, l.addr_line2, l.city, l.state, l.postal_code, l.country,
-  l.latitude, l.longitude,
   l.timezone, l.is_default, l.status,
   l.expiration_date, l.renewal_date, l.renewal_status,
   l.module_dine_in, l.module_quick_sale, l.module_analytics_dashboard,

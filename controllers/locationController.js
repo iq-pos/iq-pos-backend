@@ -6,10 +6,6 @@ const {
   getDefaultLocationForBusiness,
   getAuthorizedLocationsForUser,
 } = require('../utils/locationValidator');
-const {
-  extractValidLatLngPair,
-  validateCoordinatePairInput,
-} = require('../utils/geoValidator');
 
 function sanitizeLocationCode(rawCode, fallbackName = '') {
   const base = String(rawCode || fallbackName || '')
@@ -23,7 +19,6 @@ function sanitizeLocationCode(rawCode, fallbackName = '') {
 
 function formatLocationRow(row, counts = {}) {
   const c = counts[Number(row.id)] || {};
-  const coords = extractValidLatLngPair(row.latitude, row.longitude);
   return {
     id: Number(row.id),
     business_id: row.business_id,
@@ -38,8 +33,6 @@ function formatLocationRow(row, counts = {}) {
     state: row.state || null,
     postal_code: row.postal_code || null,
     country: row.country || null,
-    latitude: coords.latitude,
-    longitude: coords.longitude,
     timezone: row.timezone || 'UTC',
     is_default: Boolean(row.is_default),
     status: row.status || 'Active',
@@ -204,17 +197,6 @@ async function createLocation(req, res) {
       });
     }
 
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
-    }
-
     conn = await db.getConnection();
     await conn.beginTransaction();
 
@@ -249,12 +231,12 @@ async function createLocation(req, res) {
     const [ins] = await conn.execute(
       `INSERT INTO locations
          (business_id, location_code, name, email, phone, address, addr_line1, addr_line2,
-          city, state, postal_code, country, latitude, longitude, timezone, is_default, status,
+          city, state, postal_code, country, timezone, is_default, status,
           expiration_date, renewal_date, renewal_status,
           module_dine_in, module_quick_sale, module_analytics_dashboard,
           module_printers, module_barcode, module_email_configuration,
           module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)`,
       [
         businessId,
         locationCode,
@@ -268,8 +250,6 @@ async function createLocation(req, res) {
         body.state ? String(body.state).trim() : null,
         body.postal_code ? String(body.postal_code).trim() : null,
         body.country ? String(body.country).trim() : null,
-        latVal,
-        lngVal,
         body.timezone ? String(body.timezone).trim() : 'UTC',
         isDefault,
         status,
@@ -352,17 +332,6 @@ async function updateLocation(req, res) {
       return res.status(400).json({ success: false, message: 'Location name is required.' });
     }
 
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
-    }
-
     conn = await db.getConnection();
     await conn.beginTransaction();
 
@@ -418,18 +387,6 @@ async function updateLocation(req, res) {
       await conn.execute('UPDATE locations SET is_default = 0 WHERE business_id = ? AND id <> ?', [businessId, locId]);
     }
 
-    let nextLat = existing.latitude != null ? Number(existing.latitude) : null;
-    let nextLng = existing.longitude != null ? Number(existing.longitude) : null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        await conn.rollback();
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      nextLat = coordCheck.latitude;
-      nextLng = coordCheck.longitude;
-    }
-
     await conn.execute(
       `UPDATE locations
           SET location_code = ?,
@@ -443,8 +400,6 @@ async function updateLocation(req, res) {
               state = ?,
               postal_code = ?,
               country = ?,
-              latitude = ?,
-              longitude = ?,
               timezone = ?,
               is_default = ?,
               status = ?
@@ -461,8 +416,6 @@ async function updateLocation(req, res) {
         body.state !== undefined ? (String(body.state || '').trim() || null) : existing.state,
         body.postal_code !== undefined ? (String(body.postal_code || '').trim() || null) : existing.postal_code,
         body.country !== undefined ? (String(body.country || '').trim() || null) : existing.country,
-        nextLat,
-        nextLng,
         body.timezone !== undefined ? (String(body.timezone || '').trim() || 'UTC') : existing.timezone,
         nextIsDefault,
         status,
@@ -548,17 +501,6 @@ async function setDefaultLocation(req, res) {
       return res.status(400).json({ success: false, message: 'Invalid location ID.' });
     }
 
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
-    }
-
     conn = await db.getConnection();
     await conn.beginTransaction();
 
@@ -606,17 +548,6 @@ async function deleteLocation(req, res) {
     const locId = parseInt(req.params.id, 10);
     if (!Number.isFinite(locId) || locId <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid location ID.' });
-    }
-
-    let latVal = null;
-    let lngVal = null;
-    if (body.latitude !== undefined || body.longitude !== undefined) {
-      const coordCheck = validateCoordinatePairInput(body.latitude, body.longitude);
-      if (!coordCheck.valid) {
-        return res.status(400).json({ success: false, message: coordCheck.message });
-      }
-      latVal = coordCheck.latitude;
-      lngVal = coordCheck.longitude;
     }
 
     conn = await db.getConnection();
@@ -709,103 +640,11 @@ async function deleteLocation(req, res) {
   }
 }
 
-/**
- * GET /api/locations/:id/coordinates
- */
-async function getLocationCoordinates(req, res) {
-  try {
-    const businessId = req.businessId;
-    const locId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(locId) || locId <= 0) {
-      return res.status(400).json({ success: false, message: 'Invalid location ID.' });
-    }
-
-    const authorized = await getAuthorizedLocationsForUser(businessId, req.user, db, {
-      includeInactive: !(req.user && req.user.role === 'Staff'),
-    });
-    const match = authorized.find((l) => Number(l.id) === locId);
-    if (!match) {
-      return res.status(404).json({ success: false, message: 'Location not found or access denied.' });
-    }
-
-    const coords = extractValidLatLngPair(match.latitude, match.longitude);
-    return res.status(200).json({
-      success: true,
-      business_id: businessId,
-      location_id: Number(match.id),
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      location: formatLocationRow(match),
-    });
-  } catch (error) {
-    console.error('getLocationCoordinates error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to load location coordinates.' });
-  }
-}
-
-/**
- * PUT / PATCH /api/locations/:id/coordinates
- * Admin-only update of latitude & longitude on the existing `locations` record.
- */
-async function updateLocationCoordinates(req, res) {
-  try {
-    const businessId = req.businessId;
-    const locId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(locId) || locId <= 0) {
-      return res.status(400).json({ success: false, message: 'Invalid location ID.' });
-    }
-
-    if (req.user && req.user.business_id && String(req.user.business_id).trim() !== String(businessId).trim()) {
-      return res.status(403).json({ success: false, message: 'Access denied for this business.' });
-    }
-
-    const coordCheck = validateCoordinatePairInput(req.body?.latitude, req.body?.longitude);
-    if (!coordCheck.valid) {
-      return res.status(400).json({ success: false, message: coordCheck.message });
-    }
-
-    const [existingRows] = await db.execute(
-      `SELECT ${LOCATION_SELECT_FIELDS} FROM locations WHERE id = ? AND business_id = ? LIMIT 1`,
-      [locId, businessId]
-    );
-    if (existingRows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Business location not found.' });
-    }
-
-    await db.execute(
-      'UPDATE locations SET latitude = ?, longitude = ? WHERE id = ? AND business_id = ?',
-      [coordCheck.latitude, coordCheck.longitude, locId, businessId]
-    );
-
-    const [updatedRows] = await db.execute(
-      `SELECT ${LOCATION_SELECT_FIELDS} FROM locations WHERE id = ? AND business_id = ? LIMIT 1`,
-      [locId, businessId]
-    );
-    const counts = await fetchLocationCounts(businessId);
-    const formatted = formatLocationRow(updatedRows[0], counts);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Business location coordinates saved successfully.',
-      business_id: businessId,
-      location_id: formatted.id,
-      latitude: formatted.latitude,
-      longitude: formatted.longitude,
-      location: formatted,
-    });
-  } catch (error) {
-    console.error('updateLocationCoordinates error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to save location coordinates.' });
-  }
-}
-
 module.exports = {
   getLocations,
   getLocationById,
-  getLocationCoordinates,
   createLocation,
   updateLocation,
-  updateLocationCoordinates,
   updateLocationStatus,
   setDefaultLocation,
   deleteLocation,
