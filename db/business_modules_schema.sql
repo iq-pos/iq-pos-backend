@@ -1,16 +1,7 @@
 -- Business Module Configuration & Customer Admin Module Activations
+-- Super Admin permissions & license fields live in `locations`; Customer Admin toggles live in `pos_modules`.
 
--- 1. Ensure 7 Super Admin Module Permission columns in users table
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_dine_in TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_quick_sale TINYINT(1) NOT NULL DEFAULT 1;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_analytics_dashboard TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_printers TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_barcode TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_email_configuration TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_stock_management TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS module_smart_ordering TINYINT(1) NOT NULL DEFAULT 0;
-
--- 2. Create pos_modules table for Customer Admin Module Activations
+-- 1. Create pos_modules table for Customer Admin Module Activations
 CREATE TABLE IF NOT EXISTS pos_modules (
   id INT AUTO_INCREMENT PRIMARY KEY,
   business_id CHAR(3) NOT NULL UNIQUE,

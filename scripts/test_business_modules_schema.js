@@ -24,15 +24,27 @@ async function runTests() {
   }
 
   try {
-    // Test 1: Check columns in users table
-    const [userCols] = await db.query(
-      `SELECT COLUMN_NAME, COLUMN_DEFAULT, DATA_TYPE
+    // Test 1: Confirm superseded module_* & license columns are removed from `users`
+    // and live on `locations` instead.
+    const [legacyUserCols] = await db.query(
+      `SELECT COLUMN_NAME
        FROM information_schema.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE()
          AND TABLE_NAME = 'users'
-         AND COLUMN_NAME LIKE 'module_%'`
+         AND (COLUMN_NAME LIKE 'module_%' OR COLUMN_NAME IN ('expiration_date', 'renewal_date', 'renewal_status'))`
+    );
+    assert(
+      legacyUserCols.length === 0,
+      `users table has 0 superseded module/license columns (found ${legacyUserCols.length})`
     );
 
+    const [locModCols] = await db.query(
+      `SELECT COLUMN_NAME, COLUMN_DEFAULT
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'locations'
+         AND COLUMN_NAME LIKE 'module_%'`
+    );
     const expectedCols = [
       'module_dine_in',
       'module_quick_sale',
@@ -42,17 +54,14 @@ async function runTests() {
       'module_email_configuration',
       'module_stock_management',
     ];
-
-    assert(userCols.length === 7, `users table has exactly 7 module columns (found ${userCols.length})`);
-    
     for (const colName of expectedCols) {
-      const found = userCols.find((c) => c.COLUMN_NAME === colName);
-      assert(!!found, `users.${colName} exists`);
+      const found = locModCols.find((c) => c.COLUMN_NAME === colName);
+      assert(!!found, `locations.${colName} exists`);
       if (found) {
         const expectedDefault = colName === 'module_quick_sale' ? '1' : '0';
         assert(
           String(found.COLUMN_DEFAULT) === expectedDefault,
-          `users.${colName} has default ${expectedDefault} (actual: ${found.COLUMN_DEFAULT})`
+          `locations.${colName} has default ${expectedDefault} (actual: ${found.COLUMN_DEFAULT})`
         );
       }
     }

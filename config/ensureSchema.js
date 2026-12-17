@@ -318,10 +318,8 @@ async function ensureDashboardSchema() {
 /**
  * What licensing adds to the `users` table.
  *
- * All of it hangs off the Admin row of each business: the Admin is the account
- * the license belongs to, and staff rows carry these columns only because they
- * share the table. `expiration_date` is deliberately nullable — accounts that
- * predate licensing have no date and must keep working.
+ * `customer_id` and `owner_name` identify the Admin account linked with
+ * Firestore; expiration, renewal, and module flags live in `locations`.
  */
 async function ensureLicenseSchema() {
   try {
@@ -331,17 +329,6 @@ async function ensureLicenseSchema() {
     await ensureIndex('users', 'idx_users_customer', 'customer_id');
 
     await ensureColumn('users', 'owner_name', 'VARCHAR(150) NULL');
-    await ensureColumn('users', 'expiration_date', 'DATE NULL');
-    await ensureColumn('users', 'renewal_date', 'DATE NULL');
-
-    // Mirrors the Firestore renewal state so an expired login knows whether it
-    // is worth reading Firestore at all — a customer who has not asked for a
-    // renewal never triggers a lookup.
-    await ensureColumn(
-      'users',
-      'renewal_status',
-      "ENUM('None','Pending','Approved','Rejected') NOT NULL DEFAULT 'None'"
-    );
   } catch (error) {
     console.error('⚠️  ensureLicenseSchema failed:', error.message);
   }
@@ -1929,8 +1916,8 @@ async function ensureSmartOrderAssetsSchema() {
 }
 
 /**
- * Ensures the 7 Super Admin module permissions in `users` table
- * and the `pos_modules` table for Customer Admin module activations.
+ * Ensures business profile fallback columns in `users` and the `pos_modules`
+ * table for Customer Admin module activations.
  */
 async function ensureBusinessModulesSchema() {
   try {
@@ -1939,22 +1926,6 @@ async function ensureBusinessModulesSchema() {
     await ensureColumn('users', 'addr_line1', 'VARCHAR(255) NULL');
     await ensureColumn('users', 'addr_line2', 'VARCHAR(255) NULL');
     await ensureColumn('users', 'logo_path', 'TEXT NULL');
-
-    // 2. Super Admin permission columns in `users` table
-    await ensureColumn('users', 'module_dine_in', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_quick_sale', 'TINYINT(1) NOT NULL DEFAULT 1');
-    await ensureColumn('users', 'module_analytics_dashboard', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_printers', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_barcode', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_email_configuration', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_stock_management', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'renewal_date', 'DATE NULL');
-
-    // Ensure Quick Sale is enabled (1) by default on existing businesses
-    await db.query(`UPDATE users SET module_quick_sale = 1 WHERE module_quick_sale IS NULL OR module_quick_sale = 0`);
 
     // 2. Customer Admin module activations table: `pos_modules`
     const exists = await tableExists('pos_modules');
@@ -2360,9 +2331,6 @@ async function ensureProductWiseTaxSchema() {
     }
     if (await tableExists('pos_modules')) {
       await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
-    }
-    if (await tableExists('users')) {
-      await ensureColumn('users', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
     }
     if (await tableExists('product_locations')) {
       await ensureColumn('product_locations', 'product_tax_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
@@ -3955,6 +3923,69 @@ async function ensureLocationSchema() {
         console.log('🛠️  Cleaned moved license/module columns from businesses table');
       } else {
         await dropIndex('businesses', 'idx_businesses_expiration');
+      }
+    }
+
+    // 2c. Backfill any remaining ancient Admin license/module values from `users` -> default `locations`
+    //     when those columns were just created, then drop the 13 superseded columns from `users`.
+    if (await tableExists('users')) {
+      const legacyUserLicenseModuleCols = locLicenseModuleDefs.map(([colName]) => colName);
+      const userColsPresent = [];
+      for (const colName of legacyUserLicenseModuleCols) {
+        if (await columnExists('users', colName)) {
+          userColsPresent.push(colName);
+        }
+      }
+
+      if (userColsPresent.length > 0) {
+        const userSetFragments = [];
+        if (userColsPresent.includes('expiration_date')) {
+          userSetFragments.push('l.expiration_date = COALESCE(l.expiration_date, u.expiration_date)');
+        }
+        if (userColsPresent.includes('renewal_date')) {
+          userSetFragments.push('l.renewal_date = COALESCE(l.renewal_date, u.renewal_date)');
+        }
+        if (userColsPresent.includes('renewal_status')) {
+          userSetFragments.push(
+            "l.renewal_status = CASE WHEN l.renewal_status IS NULL OR l.renewal_status = 'None' THEN COALESCE(u.renewal_status, 'None') ELSE l.renewal_status END"
+          );
+        }
+        const userModuleBoolCols = [
+          'module_dine_in',
+          'module_analytics_dashboard',
+          'module_printers',
+          'module_barcode',
+          'module_email_configuration',
+          'module_stock_management',
+          'module_smart_ordering',
+          'module_sales_commission',
+          'module_product_tax',
+        ];
+        for (const mCol of userModuleBoolCols) {
+          if (!userColsPresent.includes(mCol) || !addedLocLicenseCols.get(mCol)) continue;
+          userSetFragments.push(
+            `l.\`${mCol}\` = CASE WHEN l.\`${mCol}\` = 0 THEN COALESCE(u.\`${mCol}\`, 0) ELSE l.\`${mCol}\` END`
+          );
+        }
+
+        if (userSetFragments.length > 0) {
+          await db.query(`
+            UPDATE locations l
+            INNER JOIN users u
+               ON CONVERT(u.business_id USING utf8mb4) COLLATE utf8mb4_general_ci = l.business_id
+              AND u.role = 'Admin'
+             LEFT JOIN businesses b
+               ON b.business_id = l.business_id
+               SET ${userSetFragments.join(',\n                   ')}
+             WHERE (b.default_location_id IS NOT NULL AND b.default_location_id > 0 AND l.id = b.default_location_id)
+                OR ((b.default_location_id IS NULL OR b.default_location_id = 0) AND l.is_default = 1)
+          `);
+        }
+
+        for (const colName of userColsPresent) {
+          await dropColumn('users', colName);
+        }
+        console.log('🛠️  Cleaned superseded license/module columns from users table');
       }
     }
 
