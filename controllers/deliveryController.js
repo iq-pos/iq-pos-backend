@@ -346,7 +346,7 @@ function formatDeliveryOrder(row) {
     payment_status: row.payment_status || 'Pending',
     delivery_status: row.delivery_status || 'Pending',
     is_scheduled: Boolean(row.is_scheduled),
-    scheduled_at: row.scheduled_at || null,
+    scheduled_at: null,
     accepted_at: row.accepted_at || null,
     started_at: row.started_at || null,
     out_for_delivery_at: row.out_for_delivery_at || null,

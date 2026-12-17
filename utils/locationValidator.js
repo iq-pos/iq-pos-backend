@@ -105,12 +105,12 @@ async function getDefaultLocationForBusiness(businessId, runner = db) {
 
   // Auto-seed default Main Location if a valid business (in businesses or users) lacks one
   let [bizRows] = await runner.execute(
-    'SELECT business_id, email, phone, address, addr_line1, addr_line2, status FROM businesses WHERE business_id = ? LIMIT 1',
+    'SELECT business_id, email, phone, status FROM businesses WHERE business_id = ? LIMIT 1',
     [bizId]
   );
   if (bizRows.length === 0) {
     [bizRows] = await runner.execute(
-      `SELECT u.business_id, u.email, u.phone, NULL AS address, NULL AS addr_line1, NULL AS addr_line2,
+      `SELECT u.business_id, u.email, u.phone,
               COALESCE(
                 (SELECT ul.status FROM user_locations ul WHERE ul.user_id = u.id ORDER BY ul.id ASC LIMIT 1),
                 'Active'
@@ -129,9 +129,9 @@ async function getDefaultLocationForBusiness(businessId, runner = db) {
   try {
     const [ins] = await runner.execute(
       `INSERT INTO locations
-         (business_id, location_code, name, email, phone, address, addr_line1, addr_line2, is_default, status)
-       VALUES (?, 'MAIN', 'Main Location', ?, ?, ?, ?, ?, 1, ?)`,
-      [bizId, b.email || null, b.phone || null, b.address || null, b.addr_line1 || null, b.addr_line2 || null, locStatus]
+         (business_id, location_code, name, email, phone, is_default, status)
+       VALUES (?, 'MAIN', 'Main Location', ?, ?, 1, ?)`,
+      [bizId, b.email || null, b.phone || null, locStatus]
     );
     const newId = ins.insertId;
     await runner.execute('UPDATE businesses SET default_location_id = ? WHERE business_id = ?', [newId, bizId]);

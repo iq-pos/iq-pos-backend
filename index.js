@@ -69,6 +69,7 @@ const {
   ensureOfflinePosIndexes,
   ensureDeliverySchema,
   ensureCentralStocksSchema,
+  ensureUnusedColumnsCleanup,
 } = require('./config/ensureSchema');
 const cryptoUtil = require('./utils/cryptoUtil');
 const { requireAuth } = require('./middleware/requireAuth');
@@ -318,6 +319,7 @@ server.listen(PORT, async () => {
   await ensureLocationSchema();
   await ensureCentralStocksSchema();
   await ensureOfflinePosIndexes();
+  await ensureUnusedColumnsCleanup();
 });
 
 

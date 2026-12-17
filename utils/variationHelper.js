@@ -4,7 +4,7 @@ const {
   getDefaultLocationForBusiness,
 } = require('./locationValidator');
 
-const VARIATION_OVERRIDE_COLS = ['price', 'stock', 'track_stock', 'stock_status', 'status'];
+const VARIATION_OVERRIDE_COLS = ['price', 'track_stock', 'stock_status', 'status'];
 
 function normalizeCode(value) {
   if (value === undefined || value === null) return null;
@@ -918,7 +918,7 @@ async function findVariationByScanCode(
 }
 
 /**
- * Deducts/restores `product_variation_locations` stock atomically and writes `stock_movements`.
+ * Deducts/restores variation stock in centralized `stocks` and syncs `stock_status` / `stock_movements`.
  */
 async function applyVariationLocationStockDelta(
   conn,
@@ -946,7 +946,7 @@ async function applyVariationLocationStockDelta(
   let pvlRow = null;
   if (locNum) {
     const [rows] = await conn.execute(
-      `SELECT id, location_id, track_stock, stock, stock_status
+      `SELECT id, location_id, track_stock, stock_status
        FROM product_variation_locations
        WHERE variation_id = ? AND location_id = ?
        LIMIT 1 FOR UPDATE`,
@@ -957,7 +957,7 @@ async function applyVariationLocationStockDelta(
     const defLoc = await getDefaultLocationForBusiness(businessId, conn);
     if (defLoc && defLoc.id) {
       const [rows] = await conn.execute(
-        `SELECT id, location_id, track_stock, stock, stock_status
+        `SELECT id, location_id, track_stock, stock_status
          FROM product_variation_locations
          WHERE variation_id = ? AND location_id = ?
          LIMIT 1 FOR UPDATE`,
@@ -970,7 +970,7 @@ async function applyVariationLocationStockDelta(
     }
     if (!pvlRow) {
       const [rows] = await conn.execute(
-        `SELECT id, location_id, track_stock, stock, stock_status
+        `SELECT id, location_id, track_stock, stock_status
          FROM product_variation_locations
          WHERE variation_id = ?
          ORDER BY location_id ASC LIMIT 1 FOR UPDATE`,
@@ -985,7 +985,15 @@ async function applyVariationLocationStockDelta(
 
   if (!pvlRow || Number(pvlRow.track_stock) !== 1) return null;
 
-  const prevStock = parseInt(pvlRow.stock, 10) || 0;
+  const [stockRows] = await conn.execute(
+    `SELECT id, stock
+       FROM stocks
+      WHERE business_id = ? AND location_id = ? AND product_id = ? AND variation_scope_id = ?
+      LIMIT 1 FOR UPDATE`,
+    [businessId, locNum, productId, variationId]
+  );
+  const stockRow = stockRows[0] || null;
+  const prevStock = stockRow ? parseInt(stockRow.stock, 10) || 0 : 0;
   const prevStatus = pvlRow.stock_status || 'InStock';
   const newStock = Math.max(0, prevStock - delta);
   const newStockStatus =
@@ -1001,9 +1009,18 @@ async function applyVariationLocationStockDelta(
           ? 'InStock'
           : prevStatus;
 
+  if (stockRow) {
+    await conn.execute('UPDATE stocks SET stock = ?, updated_at = NOW() WHERE id = ?', [newStock, stockRow.id]);
+  } else {
+    await conn.execute(
+      'INSERT INTO stocks (business_id, location_id, product_id, variation_id, stock) VALUES (?, ?, ?, ?, ?)',
+      [businessId, locNum, productId, variationId, newStock]
+    );
+  }
+
   await conn.execute(
-    'UPDATE product_variation_locations SET stock = ?, stock_status = ?, updated_at = NOW() WHERE id = ?',
-    [newStock, newStockStatus, pvlRow.id]
+    'UPDATE product_variation_locations SET stock_status = ?, updated_at = NOW() WHERE id = ?',
+    [newStockStatus, pvlRow.id]
   );
 
   await conn.execute(

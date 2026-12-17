@@ -464,8 +464,9 @@ async function getTopSellingProductsLast3Days(businessId, limit = 5, locationId 
 
   const priceExpr = 'COALESCE(pl_ov.price, 0)';
   const statusExpr = "COALESCE(pl_ov.status, 'Active')";
-  const stockExpr = 'COALESCE(pl_ov.stock, 0)';
-  const stockStatusExpr = "COALESCE(pl_ov.stock_status, 'InStock')";
+  const stockExpr = 'COALESCE(st_ov.stock, 0)';
+  const stockStatusExpr =
+    "CASE WHEN COALESCE(pl_ov.track_stock, 0) = 1 THEN IF(COALESCE(st_ov.stock, 0) > 0, 'InStock', 'OutOfStock') ELSE COALESCE(pl_ov.stock_status, 'InStock') END";
   const trackStockExpr = 'COALESCE(pl_ov.track_stock, 0)';
   const ptEnabledExpr = 'COALESCE(pl_ov.product_tax_enabled, 0)';
   const ptTypeExpr = 'pl_ov.product_tax_type';
@@ -499,6 +500,7 @@ async function getTopSellingProductsLast3Days(businessId, limit = 5, locationId 
     FROM order_items oi
     INNER JOIN orders o ON oi.order_id = o.id
     INNER JOIN products p ON oi.product_id = p.id AND p.business_id = o.business_id${plJoin}
+    LEFT JOIN stocks st_ov ON st_ov.business_id = p.business_id AND st_ov.location_id = pl_ov.location_id AND st_ov.product_id = p.id AND st_ov.variation_scope_id = 0
     LEFT JOIN categories c ON p.category_id = c.id${singleLoc ? ' LEFT JOIN category_locations cl_ov ON cl_ov.category_id = c.id AND cl_ov.location_id = ?' : ''}
     WHERE o.business_id = ?${locSql.clause}
       AND o.order_status NOT IN ('Cancelled', 'Voided')

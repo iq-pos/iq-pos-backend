@@ -232,13 +232,12 @@ async function markEntitiesUpdatedForAllTerminals(
           if (targetLocSet && tLocId && !targetLocSet.has(tLocId)) continue;
 
           terminalIdsSet.add(tid);
-          rowSql.push('(?, ?, ?, ?, ?, ?, ?, ?)');
+          rowSql.push('(?, ?, ?, ?, ?, ?, ?)');
           values.push(
             bId,
             tLocId,
             ent.entityType,
             ent.entityId,
-            ent.entityType === 'product' ? ent.entityId : null,
             tid,
             ent.changeType,
             'pending'
@@ -250,14 +249,13 @@ async function markEntitiesUpdatedForAllTerminals(
       const maxRowsPerBatch = 350;
       for (let i = 0; i < rowSql.length; i += maxRowsPerBatch) {
         const chunkSql = rowSql.slice(i, i + maxRowsPerBatch);
-        const chunkVals = values.slice(i * 8, (i + maxRowsPerBatch) * 8);
+        const chunkVals = values.slice(i * 7, (i + maxRowsPerBatch) * 7);
         await conn.execute(
           `INSERT INTO product_sync_tracking
-             (business_id, location_id, entity_type, entity_id, product_id, terminal_id, change_type, sync_status)
+             (business_id, location_id, entity_type, entity_id, terminal_id, change_type, sync_status)
            VALUES ${chunkSql.join(', ')}
            ON DUPLICATE KEY UPDATE
              location_id = COALESCE(VALUES(location_id), location_id),
-             product_id  = VALUES(product_id),
              change_type = VALUES(change_type),
              sync_status = 'pending',
              updated_at  = CURRENT_TIMESTAMP`,
@@ -327,7 +325,7 @@ async function getPendingSyncForTerminal(terminalId, businessId = null, runner =
     if (tid) {
       const [r] = await runner.execute(
         `SELECT COALESCE(entity_type, 'product') AS entity_type,
-                COALESCE(NULLIF(entity_id, 0), product_id) AS entity_id,
+                entity_id,
                 change_type
            FROM product_sync_tracking
           WHERE business_id = ?
@@ -340,7 +338,7 @@ async function getPendingSyncForTerminal(terminalId, businessId = null, runner =
     } else if (Number.isFinite(locId) && locId > 0) {
       const [r] = await runner.execute(
         `SELECT COALESCE(entity_type, 'product') AS entity_type,
-                COALESCE(NULLIF(entity_id, 0), product_id) AS entity_id,
+                entity_id,
                 change_type
            FROM product_sync_tracking
           WHERE business_id = ?
@@ -353,7 +351,7 @@ async function getPendingSyncForTerminal(terminalId, businessId = null, runner =
     } else {
       const [r] = await runner.execute(
         `SELECT COALESCE(entity_type, 'product') AS entity_type,
-                COALESCE(NULLIF(entity_id, 0), product_id) AS entity_id,
+                entity_id,
                 change_type
            FROM product_sync_tracking
           WHERE business_id = ?
@@ -439,7 +437,7 @@ async function getPendingDeltaForTerminal(terminalId, businessId = null, runner 
   if (tid) {
     const [r] = await runner.execute(
       `SELECT COALESCE(entity_type, 'product') AS entity_type,
-              COALESCE(NULLIF(entity_id, 0), product_id) AS entity_id,
+              entity_id,
               change_type
          FROM product_sync_tracking
         WHERE business_id = ?
@@ -452,7 +450,7 @@ async function getPendingDeltaForTerminal(terminalId, businessId = null, runner 
   } else {
     const [r] = await runner.execute(
       `SELECT COALESCE(entity_type, 'product') AS entity_type,
-              COALESCE(NULLIF(entity_id, 0), product_id) AS entity_id,
+              entity_id,
               change_type
          FROM product_sync_tracking
         WHERE business_id = ?

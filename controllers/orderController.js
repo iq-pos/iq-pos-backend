@@ -4445,23 +4445,56 @@ async function updateOrderStatus(req, res) {
 
 // POST /api/orders/:id/kitchen-print - Claim the right to print the kitchen copy
 async function claimKitchenPrint(req, res) {
+  let conn;
   try {
     const { id } = req.params;
+    const orderId = parseInt(id, 10);
+    if (!orderId) {
+      return res.status(400).json({ success: false, message: 'Valid order id required.' });
+    }
 
-    const found = await findOrderAcrossTables(db, id);
+    conn = await db.getConnection();
+    await conn.beginTransaction();
+
+    const found = await findOrderAcrossTables(conn, orderId, { forUpdate: true });
     if (!found) {
+      await conn.rollback();
       return res.status(404).json({ success: false, message: 'Order not found.' });
     }
     if (found.row && !authorizeOrderReadLocation(found.row.location_id, req)) {
+      await conn.rollback();
       return res.status(403).json({ success: false, message: 'Order belongs to another business location.' });
     }
 
-    const [result] = await db.execute(
-      `UPDATE \`${found.table}\` SET kitchen_printed_at = NOW() WHERE id = ? AND kitchen_printed_at IS NULL`,
-      [id]
+    const [sentRows] = await conn.execute(
+      'SELECT id FROM order_kitchen_items WHERE order_id = ? LIMIT 1',
+      [orderId]
+    );
+    const [batchRows] = await conn.execute(
+      "SELECT id FROM kitchen_print_batches WHERE order_id = ? AND status IN ('Claimed', 'Printed') LIMIT 1",
+      [orderId]
     );
 
-    const claimed = result.affectedRows > 0;
+    const claimed = sentRows.length === 0 && batchRows.length === 0;
+    if (claimed) {
+      const terminalId = req.body && req.body.terminal_id
+        ? parseInt(req.body.terminal_id, 10) || null
+        : null;
+      await conn.execute(
+        `INSERT INTO kitchen_print_batches
+           (order_id, business_id, location_id, terminal_id, status, payload, settled_at)
+         VALUES (?, ?, ?, ?, 'Printed', ?, NOW())`,
+        [
+          orderId,
+          found.row?.business_id || null,
+          found.row?.location_id || null,
+          terminalId,
+          JSON.stringify({ new_items: [], void_items: [] }),
+        ]
+      );
+    }
+
+    await conn.commit();
     return res.status(200).json({
       success: true,
       claimed,
@@ -4470,8 +4503,13 @@ async function claimKitchenPrint(req, res) {
         : 'Kitchen copy has already been printed for this order.',
     });
   } catch (error) {
+    if (conn) {
+      try { await conn.rollback(); } catch (_) { }
+    }
     console.error('claimKitchenPrint error:', error);
     return res.status(500).json({ success: false, message: 'Internal server error.' });
+  } finally {
+    if (conn) conn.release();
   }
 }
 

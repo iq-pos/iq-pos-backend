@@ -168,7 +168,6 @@ async function seed1000Orders() {
           terminal_type: assignedTerm.terminal_type,
           user_id: assignedUser.id,
           username: assignedUser.username,
-          kitchen_printed_at: orderStatus === 'Completed' || orderStatus === 'KitchenIn' ? createdAtStr : null,
           refund_status: 'No Refund',
           total_refunded_amount: 0.00,
           refunded_subtotal: 0.00,
@@ -185,15 +184,15 @@ async function seed1000Orders() {
             tax_percentage, tax_amount, grand_total, payment_status, created_at, order_status,
             floor_id, floor_name, table_id, table_name, order_type, customer_id,
             payment_method, terminal_id, terminal_name, terminal_type, user_id, username,
-            kitchen_printed_at, refund_status, total_refunded_amount, refunded_subtotal,
+            refund_status, total_refunded_amount, refunded_subtotal,
             refunded_discount_amount, refunded_tax_amount
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             ord.order_number, ord.business_id, ord.subtotal, ord.discount_type, ord.discount_value, ord.discount_amount,
             ord.tax_percentage, ord.tax_amount, ord.grand_total, ord.payment_status, ord.created_at, ord.order_status,
             ord.floor_id, ord.floor_name, ord.table_id, ord.table_name, ord.order_type, null,
             ord.payment_method, ord.terminal_id, ord.terminal_name, ord.terminal_type, ord.user_id, ord.username,
-            ord.kitchen_printed_at, ord.refund_status, ord.total_refunded_amount, ord.refunded_subtotal,
+            ord.refund_status, ord.total_refunded_amount, ord.refunded_subtotal,
             ord.refunded_discount_amount, ord.refunded_tax_amount
           ]
         );

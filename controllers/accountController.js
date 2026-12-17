@@ -71,7 +71,7 @@ async function resolveAccountLocation(req, businessId) {
     const parsedId = parseInt(rawLoc, 10);
     if (Number.isFinite(parsedId) && parsedId > 0 && String(parsedId) === String(rawLoc).trim()) {
       const [rows] = await db.execute(
-        `SELECT id, business_id, location_code, name, is_default, status,
+        `SELECT id, business_id, location_code, name, address, addr_line1, addr_line2, is_default, status,
                 expiration_date, renewal_date, COALESCE(renewal_status, 'None') AS renewal_status,
                 COALESCE(module_dine_in, 0) AS module_dine_in,
                 COALESCE(module_quick_sale, 1) AS module_quick_sale,
@@ -112,11 +112,7 @@ async function findAccountById(id, req = null) {
        u.id, u.business_id, u.username, u.email, u.phone, u.role, u.created_at,
        COALESCE(b.status, (SELECT ul.status FROM user_locations ul WHERE ul.user_id = u.id ORDER BY ul.id ASC LIMIT 1), 'Active') AS status,
        COALESCE(b.company_name, u.company_name, '') AS company_name,
-       COALESCE(b.industry, u.industry, 'Hospitality') AS industry,
-       COALESCE(b.address, u.address, '') AS address,
-       COALESCE(b.addr_line1, u.addr_line1, '') AS addr_line1,
-       COALESCE(b.addr_line2, u.addr_line2, '') AS addr_line2,
-       COALESCE(b.logo_path, u.logo_path, '') AS logo_path
+       COALESCE(b.industry, u.industry, 'Hospitality') AS industry
      FROM users u
      LEFT JOIN businesses b ON b.business_id = u.business_id
      WHERE u.id = ?`,
@@ -127,6 +123,10 @@ async function findAccountById(id, req = null) {
 
   const loc = await resolveAccountLocation(req, account.business_id);
   const flags = extractModuleFlags(loc);
+  account.address = loc ? (loc.address || '') : '';
+  account.addr_line1 = loc ? (loc.addr_line1 || '') : '';
+  account.addr_line2 = loc ? (loc.addr_line2 || '') : '';
+  account.logo_path = '';
   account.location_id = loc ? Number(loc.id) : null;
   account.expiration_date = loc ? toDateString(loc.expiration_date) : null;
   account.renewal_date = loc ? toDateString(loc.renewal_date) : null;
@@ -403,11 +403,7 @@ async function getBusinessModules(req, res) {
     // 1. Fetch business profile (no license/module columns remain on `businesses`)
     let [bizRows] = await db.execute(
       `SELECT id, business_id, company_name, owner_name, email, phone, industry, status, created_at,
-              default_location_id,
-              COALESCE(address, '') AS address,
-              COALESCE(addr_line1, '') AS addr_line1,
-              COALESCE(addr_line2, '') AS addr_line2,
-              COALESCE(logo_path, '') AS logo_path
+              default_location_id
          FROM businesses
         WHERE business_id = ?
         LIMIT 1`,
@@ -416,11 +412,7 @@ async function getBusinessModules(req, res) {
 
     if (!bizRows || bizRows.length === 0) {
       [bizRows] = await db.execute(
-        `SELECT id, business_id, company_name, owner_name, username, email, phone, industry, role, 'Active' AS status, created_at,
-                COALESCE(address, '') AS address,
-                COALESCE(addr_line1, '') AS addr_line1,
-                COALESCE(addr_line2, '') AS addr_line2,
-                COALESCE(logo_path, '') AS logo_path
+        `SELECT id, business_id, company_name, owner_name, username, email, phone, industry, role, 'Active' AS status, created_at
            FROM users
           WHERE business_id = ?
           ORDER BY CASE WHEN role = 'Admin' THEN 0 ELSE 1 END, id ASC
@@ -500,10 +492,10 @@ async function getBusinessModules(req, res) {
         phone: b.phone,
         industry: b.industry || 'Restaurant',
         status: b.status || 'Active',
-        address: b.address || '',
-        addr_line1: b.addr_line1 || '',
-        addr_line2: b.addr_line2 || '',
-        logo_path: b.logo_path || '',
+        address: targetLoc ? (targetLoc.address || '') : '',
+        addr_line1: targetLoc ? (targetLoc.addr_line1 || '') : '',
+        addr_line2: targetLoc ? (targetLoc.addr_line2 || '') : '',
+        logo_path: '',
         created_at: b.created_at,
         location_id: moduleLocationId,
         expiration_date: expDateStr,

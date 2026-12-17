@@ -178,6 +178,20 @@ async function dropIndex(table, indexName) {
   return true;
 }
 
+/** True when a named index on `table` includes `column`. */
+async function indexIncludesColumn(table, indexName, column) {
+  const [rows] = await db.execute(
+    `SELECT COUNT(*) AS cnt
+       FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME   = ?
+        AND INDEX_NAME   = ?
+        AND COLUMN_NAME  = ?`,
+    [table, indexName, column]
+  );
+  return (rows[0] && rows[0].cnt) > 0;
+}
+
 /** Add a foreign key constraint only when missing. */
 async function ensureForeignKey(table, constraintName, definition) {
   const [rows] = await db.execute(
@@ -243,10 +257,6 @@ async function ensureTerminalPortalSchema() {
     await ensureNullable('users', 'company_name', 'VARCHAR(150)');
     await ensureNullable('users', 'phone', 'VARCHAR(20)');
     await ensureNullable('users', 'industry', 'VARCHAR(100)');
-    await ensureColumn('users', 'address', 'VARCHAR(255) NULL');
-    await ensureColumn('users', 'addr_line1', 'VARCHAR(255) NULL');
-    await ensureColumn('users', 'addr_line2', 'VARCHAR(255) NULL');
-    await ensureColumn('users', 'logo_path', 'TEXT NULL');
 
     await ensureColumn(
       'users',
@@ -300,14 +310,6 @@ async function ensureDashboardSchema() {
     await ensureColumn('orders', 'payment_method', "VARCHAR(100) NOT NULL DEFAULT 'Cash'");
     await ensureColumnLength('orders', 'payment_method', "VARCHAR(100) NOT NULL DEFAULT 'Cash'", 100);
     await ensureIndex('orders', 'idx_orders_created_at', 'created_at');
-
-    // When the kitchen's copy of this order was printed, or NULL if it never
-    // was. On the server rather than on the terminal because it is the answer
-    // to "has the kitchen already been told about this order", and that must
-    // survive an app restart and stay true across terminals — a till that
-    // reconnects and re-reads an order must not send the pass a second ticket
-    // for food already on the stove.
-    await ensureColumn('orders', 'kitchen_printed_at', 'DATETIME NULL');
   } catch (error) {
     // A migration failure must not stop the API from booting — the dashboard
     // degrades to empty values, everything else keeps working.
@@ -331,17 +333,6 @@ async function ensureLicenseSchema() {
     await ensureIndex('users', 'idx_users_customer', 'customer_id');
 
     await ensureColumn('users', 'owner_name', 'VARCHAR(150) NULL');
-    await ensureColumn('users', 'expiration_date', 'DATE NULL');
-    await ensureColumn('users', 'renewal_date', 'DATE NULL');
-
-    // Mirrors the Firestore renewal state so an expired login knows whether it
-    // is worth reading Firestore at all — a customer who has not asked for a
-    // renewal never triggers a lookup.
-    await ensureColumn(
-      'users',
-      'renewal_status',
-      "ENUM('None','Pending','Approved','Rejected') NOT NULL DEFAULT 'None'"
-    );
   } catch (error) {
     console.error('⚠️  ensureLicenseSchema failed:', error.message);
   }
@@ -375,8 +366,6 @@ async function ensureKitchenDeltaSchema() {
           price         DECIMAL(10,2) NOT NULL DEFAULT 0,
           sent_quantity INT           NOT NULL DEFAULT 0,
           created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP
-                                      ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY uniq_order_kitchen_item (order_id, item_key),
           KEY idx_order_kitchen_order (order_id)
         )
@@ -643,8 +632,6 @@ async function ensureCustomerSchema() {
           amount            DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
           payment_method    VARCHAR(50) NOT NULL,
           created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          transaction_id    INT AS (id) VIRTUAL,
-          topup_amount      DECIMAL(10, 2) AS (amount) VIRTUAL,
           KEY idx_cct_customer (customer_id),
           KEY idx_cct_created_at (created_at),
           CONSTRAINT fk_cct_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
@@ -659,8 +646,6 @@ async function ensureCustomerSchema() {
         await db.query('ALTER TABLE customer_credit_transactions DROP COLUMN payment_reference');
         console.log('🛠️  Dropped payment_reference column from customer_credit_transactions');
       }
-      await ensureColumn('customer_credit_transactions', 'transaction_id', 'INT AS (id) VIRTUAL');
-      await ensureColumn('customer_credit_transactions', 'topup_amount', 'DECIMAL(10, 2) AS (amount) VIRTUAL');
       await ensureIndex('customer_credit_transactions', 'idx_cct_customer', 'customer_id');
       await ensureIndex('customer_credit_transactions', 'idx_cct_created_at', 'created_at');
       await ensureForeignKey(
@@ -1708,7 +1693,6 @@ async function ensureProductSyncTrackingSchema() {
           business_id VARCHAR(50) NOT NULL DEFAULT '100',
           entity_type ENUM('product', 'modifier', 'modifier_set') NOT NULL DEFAULT 'product',
           entity_id   INT NOT NULL DEFAULT 0,
-          product_id  INT NULL DEFAULT NULL,
           terminal_id INT NOT NULL,
           change_type ENUM('created', 'updated', 'deleted') NOT NULL DEFAULT 'updated',
           sync_status ENUM('pending') NOT NULL DEFAULT 'pending',
@@ -1717,7 +1701,6 @@ async function ensureProductSyncTrackingSchema() {
           UNIQUE KEY uq_sync_biz_entity_term (business_id, entity_type, entity_id, terminal_id),
           KEY idx_product_sync_biz_term (business_id, terminal_id, sync_status),
           KEY idx_product_sync_entity (entity_type, entity_id),
-          KEY idx_product_sync_prod (product_id),
           KEY idx_product_sync_terminal (terminal_id),
           CONSTRAINT fk_product_sync_terminal
             FOREIGN KEY (terminal_id) REFERENCES terminals(id) ON DELETE CASCADE
@@ -1728,18 +1711,19 @@ async function ensureProductSyncTrackingSchema() {
       await ensureColumn('product_sync_tracking', 'business_id', "VARCHAR(50) NOT NULL DEFAULT '100'");
       await ensureColumn('product_sync_tracking', 'entity_type', "ENUM('product', 'modifier', 'modifier_set') NOT NULL DEFAULT 'product'");
       await ensureColumn('product_sync_tracking', 'entity_id', 'INT NOT NULL DEFAULT 0');
-      await ensureNullable('product_sync_tracking', 'product_id', 'INT');
       await ensureColumn('product_sync_tracking', 'terminal_id', 'INT NOT NULL');
       await ensureColumn('product_sync_tracking', 'change_type', "ENUM('created', 'updated', 'deleted') NOT NULL DEFAULT 'updated'");
       await ensureColumn('product_sync_tracking', 'sync_status', "ENUM('pending') NOT NULL DEFAULT 'pending'");
 
-      // Backfill legacy rows keyed by product_id.
-      await db.query(
-        `UPDATE product_sync_tracking
-            SET entity_type = 'product',
-                entity_id   = product_id
-          WHERE entity_id = 0 AND product_id IS NOT NULL`
-      );
+      // Backfill legacy rows keyed by product_id before removing product_id.
+      if (await columnExists('product_sync_tracking', 'product_id')) {
+        await db.query(
+          `UPDATE product_sync_tracking
+              SET entity_type = 'product',
+                  entity_id   = product_id
+            WHERE entity_id = 0 AND product_id IS NOT NULL`
+        );
+      }
 
       // Migrate unique key from (business_id, product_id, terminal_id)
       // to (business_id, entity_type, entity_id, terminal_id).
@@ -1770,8 +1754,9 @@ async function ensureProductSyncTrackingSchema() {
 
       await ensureIndex('product_sync_tracking', 'idx_product_sync_biz_term', 'business_id, terminal_id, sync_status');
       await ensureIndex('product_sync_tracking', 'idx_product_sync_entity', 'entity_type, entity_id');
-      await ensureIndex('product_sync_tracking', 'idx_product_sync_prod', 'product_id');
       await ensureIndex('product_sync_tracking', 'idx_product_sync_terminal', 'terminal_id');
+      await dropIndex('product_sync_tracking', 'idx_product_sync_prod');
+      await dropColumn('product_sync_tracking', 'product_id');
 
       // Remove any orphaned tracking rows pointing to already-deleted terminals,
       // then ensure ON DELETE CASCADE foreign key onto terminals(id).
@@ -1934,29 +1919,7 @@ async function ensureSmartOrderAssetsSchema() {
  */
 async function ensureBusinessModulesSchema() {
   try {
-    // 1. Business address and profile columns in users table
-    await ensureColumn('users', 'address', 'VARCHAR(255) NULL');
-    await ensureColumn('users', 'addr_line1', 'VARCHAR(255) NULL');
-    await ensureColumn('users', 'addr_line2', 'VARCHAR(255) NULL');
-    await ensureColumn('users', 'logo_path', 'TEXT NULL');
-
-    // 2. Super Admin permission columns in `users` table
-    await ensureColumn('users', 'module_dine_in', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_quick_sale', 'TINYINT(1) NOT NULL DEFAULT 1');
-    await ensureColumn('users', 'module_analytics_dashboard', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_printers', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_barcode', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_email_configuration', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_stock_management', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
-    await ensureColumn('users', 'renewal_date', 'DATE NULL');
-
-    // Ensure Quick Sale is enabled (1) by default on existing businesses
-    await db.query(`UPDATE users SET module_quick_sale = 1 WHERE module_quick_sale IS NULL OR module_quick_sale = 0`);
-
-    // 2. Customer Admin module activations table: `pos_modules`
+    // 1. Customer Admin module activations table: `pos_modules`
     const exists = await tableExists('pos_modules');
     if (!exists) {
       await db.query(`
@@ -2113,10 +2076,6 @@ async function ensureMandatoryBusinessIdSchema() {
         email VARCHAR(255) NULL,
         phone VARCHAR(50) NULL,
         industry VARCHAR(100) DEFAULT 'Hospitality',
-        address VARCHAR(255) NULL,
-        addr_line1 VARCHAR(255) NULL,
-        addr_line2 VARCHAR(255) NULL,
-        logo_path TEXT NULL,
         status ENUM('Active', 'Inactive', 'Suspended') NOT NULL DEFAULT 'Active',
         customer_id VARCHAR(255) NULL,
         default_location_id INT NULL,
@@ -2141,10 +2100,6 @@ async function ensureMandatoryBusinessIdSchema() {
     await ensureColumn('businesses', 'email', 'VARCHAR(255) NULL');
     await ensureColumn('businesses', 'phone', 'VARCHAR(50) NULL');
     await ensureColumn('businesses', 'industry', 'VARCHAR(100) DEFAULT "Hospitality"');
-    await ensureColumn('businesses', 'address', 'VARCHAR(255) NULL');
-    await ensureColumn('businesses', 'addr_line1', 'VARCHAR(255) NULL');
-    await ensureColumn('businesses', 'addr_line2', 'VARCHAR(255) NULL');
-    await ensureColumn('businesses', 'logo_path', 'TEXT NULL');
     await ensureColumn('businesses', 'status', "ENUM('Active', 'Inactive', 'Suspended') NOT NULL DEFAULT 'Active'");
     await ensureColumn('businesses', 'customer_id', 'VARCHAR(255) NULL');
     await ensureColumn('businesses', 'default_location_id', 'INT NULL');
@@ -2156,7 +2111,7 @@ async function ensureMandatoryBusinessIdSchema() {
     await db.query(`
       INSERT INTO businesses (
         business_id, company_name, owner_name, email, phone, industry,
-        address, addr_line1, addr_line2, logo_path, status, customer_id, created_at
+        status, customer_id, created_at
       )
       SELECT 
         u.business_id,
@@ -2165,10 +2120,6 @@ async function ensureMandatoryBusinessIdSchema() {
         MAX(u.email) AS email,
         MAX(u.phone) AS phone,
         MAX(COALESCE(NULLIF(u.industry, ''), 'Hospitality')) AS industry,
-        MAX(u.address) AS address,
-        MAX(u.addr_line1) AS addr_line1,
-        MAX(u.addr_line2) AS addr_line2,
-        MAX(u.logo_path) AS logo_path,
         MAX(${userStatusSelect}) AS status,
         MAX(u.customer_id) AS customer_id,
         MIN(u.created_at) AS created_at
@@ -2182,10 +2133,6 @@ async function ensureMandatoryBusinessIdSchema() {
         email = VALUES(email),
         phone = VALUES(phone),
         industry = VALUES(industry),
-        address = VALUES(address),
-        addr_line1 = VALUES(addr_line1),
-        addr_line2 = VALUES(addr_line2),
-        logo_path = VALUES(logo_path),
         ${userStatusUpdate}customer_id = VALUES(customer_id);
     `);
     console.log('🛠️  Ensured base table businesses, columns/indexes, and migrated data from users');
@@ -2361,9 +2308,6 @@ async function ensureProductWiseTaxSchema() {
     if (await tableExists('pos_modules')) {
       await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
     }
-    if (await tableExists('users')) {
-      await ensureColumn('users', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
-    }
     if (await tableExists('product_locations')) {
       await ensureColumn('product_locations', 'product_tax_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('product_locations', 'product_tax_type', 'VARCHAR(32) NULL DEFAULT NULL');
@@ -2481,7 +2425,6 @@ async function ensureProductVariationsSchema() {
         variation_id INT NOT NULL,
         location_id INT NOT NULL,
         price DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
-        stock INT NOT NULL DEFAULT 0,
         track_stock TINYINT(1) NOT NULL DEFAULT 0,
         stock_status ENUM('InStock', 'OutOfStock') NOT NULL DEFAULT 'InStock',
         status ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
@@ -3350,6 +3293,8 @@ async function ensureSalesCommissionSchema() {
  * values (price, stock, availability, tax rates, payment settings, printer maps, etc.).
  */
 async function ensureJunctionOverrideColumns() {
+  const legacyNeedsProdLocStock =
+    !(await tableExists('stocks')) && (await columnExists('products', 'stock'));
   const specs = [
     {
       table: 'product_locations',
@@ -3358,7 +3303,7 @@ async function ensureJunctionOverrideColumns() {
       markerCol: 'price',
       cols: [
         ['price', 'DECIMAL(10, 2) NULL DEFAULT NULL'],
-        ['stock', 'INT NOT NULL DEFAULT 0'],
+        ...(legacyNeedsProdLocStock ? [['stock', 'INT NOT NULL DEFAULT 0']] : []),
         ['track_stock', 'TINYINT(1) NULL DEFAULT NULL'],
         ['stock_status', "ENUM('InStock', 'OutOfStock') NULL DEFAULT NULL"],
         ['label_printer_enabled', 'TINYINT(1) NULL DEFAULT 0'],
@@ -3381,8 +3326,7 @@ async function ensureJunctionOverrideColumns() {
         UPDATE product_locations pl
         INNER JOIN products p ON p.id = pl.product_id
            SET pl.price = p.price,
-               pl.stock = COALESCE(p.stock, 0),
-               pl.track_stock = p.track_stock,
+               ${legacyNeedsProdLocStock ? 'pl.stock = COALESCE(p.stock, 0),\n               ' : ''}pl.track_stock = p.track_stock,
                pl.stock_status = p.stock_status,
                pl.label_printer_enabled = COALESCE(p.label_printer_enabled, 0),
                pl.status = p.status,
@@ -3777,8 +3721,11 @@ async function ensureLocationSchema() {
     const defaultLocByBiz = new Map();
     const businessSources = [];
     if (await tableExists('businesses')) {
+      const bizAddrExpr = (await columnExists('businesses', 'address')) ? 'address' : 'NULL AS address';
+      const bizAddr1Expr = (await columnExists('businesses', 'addr_line1')) ? 'addr_line1' : 'NULL AS addr_line1';
+      const bizAddr2Expr = (await columnExists('businesses', 'addr_line2')) ? 'addr_line2' : 'NULL AS addr_line2';
       const [bRows] = await db.execute(
-        `SELECT business_id, email, phone, address, addr_line1, addr_line2, status
+        `SELECT business_id, email, phone, ${bizAddrExpr}, ${bizAddr1Expr}, ${bizAddr2Expr}, status
            FROM businesses
           WHERE business_id IS NOT NULL AND TRIM(business_id) <> ''`
       );
@@ -3786,8 +3733,11 @@ async function ensureLocationSchema() {
     }
     if (await tableExists('users')) {
       const hasUserStatusInLoc = await columnExists('users', 'status');
+      const usrAddrExpr = (await columnExists('users', 'address')) ? 'address' : 'NULL AS address';
+      const usrAddr1Expr = (await columnExists('users', 'addr_line1')) ? 'addr_line1' : 'NULL AS addr_line1';
+      const usrAddr2Expr = (await columnExists('users', 'addr_line2')) ? 'addr_line2' : 'NULL AS addr_line2';
       const [uRows] = await db.execute(
-        `SELECT DISTINCT business_id, email, phone, address, addr_line1, addr_line2, ${hasUserStatusInLoc ? 'status' : "'Active' AS status"}
+        `SELECT DISTINCT business_id, email, phone, ${usrAddrExpr}, ${usrAddr1Expr}, ${usrAddr2Expr}, ${hasUserStatusInLoc ? 'status' : "'Active' AS status"}
            FROM users
           WHERE business_id IS NOT NULL AND TRIM(business_id) <> '' AND role = 'Admin'`
       );
@@ -3858,8 +3808,11 @@ async function ensureLocationSchema() {
 
       if (bizColsPresent.length > 0) {
         // Safety net: guarantee every business in `businesses` has at least one location row mapped to default_location_id
+        const bizAddrExpr = (await columnExists('businesses', 'address')) ? 'b.address' : 'NULL AS address';
+        const bizAddr1Expr = (await columnExists('businesses', 'addr_line1')) ? 'b.addr_line1' : 'NULL AS addr_line1';
+        const bizAddr2Expr = (await columnExists('businesses', 'addr_line2')) ? 'b.addr_line2' : 'NULL AS addr_line2';
         const [unmappedBiz] = await db.query(
-          `SELECT b.business_id, b.email, b.phone, b.address, b.addr_line1, b.addr_line2, b.status
+          `SELECT b.business_id, b.email, b.phone, ${bizAddrExpr}, ${bizAddr1Expr}, ${bizAddr2Expr}, b.status
              FROM businesses b
             WHERE b.business_id IS NOT NULL AND TRIM(b.business_id) <> ''
               AND (
@@ -3977,7 +3930,6 @@ async function ensureLocationSchema() {
       'order_refund_payments',
       'order_commissions',
       'sales_coupon_details',
-      'order_kitchen_items',
       'kitchen_print_batches',
       'kitchen_tickets',
       'cash_shifts',
@@ -4136,7 +4088,6 @@ async function ensureLocationSchema() {
       'order_refunds',
       'order_refund_payments',
       'order_commissions',
-      'order_kitchen_items',
       'kitchen_print_batches',
       'kitchen_tickets',
     ]) {
@@ -4538,7 +4489,7 @@ async function ensureLocationSchema() {
         ],
         junctionTable: 'product_locations',
         junctionIndexes: [
-          ['idx_pl_stock_track', 'status, track_stock, stock'],
+          ['idx_pl_stock_track', 'status, track_stock'],
           ['idx_pl_biz_loc_status', 'business_id, location_id, status'],
         ],
       },
@@ -5108,7 +5059,6 @@ async function ensureDeliverySchema() {
           payment_status      ENUM('Pending', 'Paid', 'Failed', 'Refunded') NOT NULL DEFAULT 'Pending',
           delivery_status     ENUM('Pending', 'Accepted', 'Started', 'OutForDelivery', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Pending',
           is_scheduled        TINYINT(1) NOT NULL DEFAULT 0,
-          scheduled_at        DATETIME NULL,
           accepted_at         DATETIME NULL,
           started_at          DATETIME NULL,
           out_for_delivery_at DATETIME NULL,
@@ -5148,7 +5098,6 @@ async function ensureDeliverySchema() {
       await ensureColumn('delivery_orders', 'payment_status', "ENUM('Pending', 'Paid', 'Failed', 'Refunded') NOT NULL DEFAULT 'Pending'");
       await ensureColumn('delivery_orders', 'delivery_status', "ENUM('Pending', 'Accepted', 'Started', 'OutForDelivery', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Pending'");
       await ensureColumn('delivery_orders', 'is_scheduled', 'TINYINT(1) NOT NULL DEFAULT 0');
-      await ensureColumn('delivery_orders', 'scheduled_at', 'DATETIME NULL');
       await ensureColumn('delivery_orders', 'accepted_at', 'DATETIME NULL');
       await ensureColumn('delivery_orders', 'started_at', 'DATETIME NULL');
       await ensureColumn('delivery_orders', 'out_for_delivery_at', 'DATETIME NULL');
@@ -5227,7 +5176,7 @@ async function ensureCentralStocksSchema() {
       `);
       console.log('🛠️  Created centralized table stocks');
 
-      if (await tableExists('product_locations')) {
+      if ((await tableExists('product_locations')) && (await columnExists('product_locations', 'stock'))) {
         await db.query(`
           INSERT IGNORE INTO \`stocks\` (\`business_id\`, \`location_id\`, \`product_id\`, \`variation_id\`, \`stock\`)
           SELECT pl.business_id, pl.location_id, pl.product_id, NULL, GREATEST(0, COALESCE(pl.stock, 0))
@@ -5238,7 +5187,10 @@ async function ensureCentralStocksSchema() {
         `);
       }
 
-      if (await tableExists('product_variation_locations')) {
+      if (
+        (await tableExists('product_variation_locations')) &&
+        (await columnExists('product_variation_locations', 'stock'))
+      ) {
         await db.query(`
           INSERT IGNORE INTO \`stocks\` (\`business_id\`, \`location_id\`, \`product_id\`, \`variation_id\`, \`stock\`)
           SELECT pvl.business_id, pvl.location_id, pvl.product_id, pvl.variation_id, GREATEST(0, COALESCE(pvl.stock, 0))
@@ -5266,6 +5218,95 @@ async function ensureCentralStocksSchema() {
     }
   } catch (error) {
     console.error('⚠️  ensureCentralStocksSchema failed:', error.message);
+  }
+}
+
+/**
+ * Idempotently drops obsolete, unused, and superseded columns from tables once
+ * data backfills (location normalization & centralized `stocks`) have completed.
+ */
+async function ensureUnusedColumnsCleanup() {
+  try {
+    // 1. Legacy per-location stock columns superseded by `stocks.stock`
+    if (await tableExists('product_locations')) {
+      if (await indexIncludesColumn('product_locations', 'idx_pl_stock_track', 'stock')) {
+        await dropIndex('product_locations', 'idx_pl_stock_track');
+      }
+      await dropColumn('product_locations', 'stock');
+      await ensureIndex('product_locations', 'idx_pl_stock_track', 'status, track_stock');
+    }
+    if (await tableExists('product_variation_locations')) {
+      await dropColumn('product_variation_locations', 'stock');
+    }
+
+    // 2. Unused profile/address/logo & moved license/module columns on `users` & `businesses`
+    if (await tableExists('users')) {
+      for (const col of [
+        'address',
+        'addr_line1',
+        'addr_line2',
+        'logo_path',
+        'expiration_date',
+        'renewal_date',
+        'renewal_status',
+        'module_dine_in',
+        'module_quick_sale',
+        'module_analytics_dashboard',
+        'module_printers',
+        'module_barcode',
+        'module_email_configuration',
+        'module_stock_management',
+        'module_smart_ordering',
+        'module_sales_commission',
+        'module_product_tax',
+      ]) {
+        await dropColumn('users', col);
+      }
+    }
+    if (await tableExists('businesses')) {
+      for (const col of ['address', 'addr_line1', 'addr_line2', 'logo_path']) {
+        await dropColumn('businesses', col);
+      }
+    }
+
+    // 3. Unused columns on `order_kitchen_items`
+    if (await tableExists('order_kitchen_items')) {
+      await dropColumn('order_kitchen_items', 'location_id');
+      await dropColumn('order_kitchen_items', 'updated_at');
+    }
+
+    // 4. Unused `scheduled_at` on `delivery_orders`
+    if (await tableExists('delivery_orders')) {
+      await dropColumn('delivery_orders', 'scheduled_at');
+    }
+
+    // 5. Redundant VIRTUAL aliases on `customer_credit_transactions`
+    if (await tableExists('customer_credit_transactions')) {
+      await dropColumn('customer_credit_transactions', 'transaction_id');
+      await dropColumn('customer_credit_transactions', 'topup_amount');
+    }
+
+    // 6. Legacy `product_id` superseded by `(entity_type, entity_id)` on `product_sync_tracking`
+    if (await tableExists('product_sync_tracking')) {
+      if (await columnExists('product_sync_tracking', 'product_id')) {
+        await db.query(
+          `UPDATE product_sync_tracking
+              SET entity_type = 'product',
+                  entity_id   = product_id
+            WHERE entity_id = 0 AND product_id IS NOT NULL`
+        );
+      }
+      await dropIndex('product_sync_tracking', 'idx_product_sync_prod');
+      await dropColumn('product_sync_tracking', 'product_id');
+    }
+
+    // 7. Legacy one-shot `kitchen_printed_at` on `orders` and `transactions`
+    for (const ordTbl of ['orders', 'transactions']) {
+      if (!(await tableExists(ordTbl))) continue;
+      await dropColumn(ordTbl, 'kitchen_printed_at');
+    }
+  } catch (error) {
+    console.error('⚠️  ensureUnusedColumnsCleanup failed:', error.message);
   }
 }
 
@@ -5312,6 +5353,7 @@ module.exports = {
   ensureOfflinePosSchema,
   ensureOfflinePosIndexes,
   ensureCentralStocksSchema,
+  ensureUnusedColumnsCleanup,
   seedDefaultSettingsForLocation,
   ensureDefaultPaymentMethodsForLocation,
 };
