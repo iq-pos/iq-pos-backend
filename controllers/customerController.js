@@ -278,6 +278,15 @@ async function registerCustomer(req, res) {
     }
     const addrNorm = normalizeOptionalAddress(address);
 
+    let coordUpdate = null;
+    if (latitude !== undefined || longitude !== undefined) {
+      const coordCheck = validateCoordinatePairInput(latitude, longitude);
+      if (!coordCheck.valid) {
+        return res.status(400).json({ success: false, message: coordCheck.message });
+      }
+      coordUpdate = coordCheck;
+    }
+
     const [result] = await db.execute(
       'INSERT INTO customers (name, phone, password_hash, dob, email, address, credits, status, business_id) VALUES (?, ?, ?, ?, ?, ?, 0.00, ?, ?)',
       [trimmedName, trimmedPhone, passwordHash, dobNorm.value ?? null, emailNorm.value ?? null, addrNorm.value ?? null, 'Active', businessId]
