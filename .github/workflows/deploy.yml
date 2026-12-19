@@ -1,0 +1,50 @@
+
+name: Deploy IQ Restaurant POS Backend
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy Backend to Oracle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Connect and deploy to Oracle
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.ORACLE_HOST }}
+          username: ${{ secrets.ORACLE_USER }}
+          key: ${{ secrets.ORACLE_SSH_KEY }}
+          script: |
+            set -e
+
+            cd /var/www/iq-restaurant-pos
+
+            echo "Checking deployment directory..."
+
+            if [ "$(git branch --show-current)" != "main" ]; then
+              echo "ERROR: Expected main branch"
+              exit 1
+            fi
+
+            echo "Fetching latest backend code..."
+            git fetch origin main
+
+            echo "Checking for server-side changes..."
+            git diff --quiet
+            git diff --cached --quiet
+
+            echo "Updating backend..."
+            git reset --hard origin/main
+
+            echo "Installing production dependencies..."
+            npm ci --omit=dev
+
+            echo "Restarting PM2 application..."
+            pm2 restart iq-restaurant-pos --update-env
+
+            echo "Checking PM2 status..."
+            pm2 describe iq-restaurant-pos
+
+            echo "Deployment completed successfully!"
