@@ -416,6 +416,9 @@ async function upsertSyncedKitchenTicket(runner = db, {
     order_id: oid,
     kitchen_ticket_status: resolvedStatus,
     is_active_kds: resolvedStatus !== 'Closed',
+    items: fullItems || [],
+    void_items: mergeVoidItems([], newlyVoidItems || []),
+    created_at: toIsoTimestamp(offlineCreatedAt) || new Date().toISOString(),
   };
 }
 
@@ -545,6 +548,7 @@ async function createTicketForOrder({
 
     let ticketId = null;
 
+    let isDuplicateUpdate = isUpdate;
     if (isUpdate) {
       ticketId = existing[0].id;
       if (hasVoidCol) {
@@ -618,6 +622,14 @@ async function createTicketForOrder({
               kitchen_ticket_status, items, void_items${createdMysqlOverride ? ', created_at, offline_created_at' : ''})
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${createdMysqlOverride ? ', ?, ?' : ''})
            ON DUPLICATE KEY UPDATE
+             order_number = VALUES(order_number),
+             order_type = VALUES(order_type),
+             location_id = COALESCE(VALUES(location_id), location_id),
+             table_id = VALUES(table_id),
+             table_name = VALUES(table_name),
+             customer_name = VALUES(customer_name),
+             client_order_uuid = COALESCE(client_order_uuid, VALUES(client_order_uuid)),
+             notes = COALESCE(VALUES(notes), notes),
              items = VALUES(items),
              void_items = VALUES(void_items),
              kitchen_ticket_status = VALUES(kitchen_ticket_status),
@@ -640,6 +652,9 @@ async function createTicketForOrder({
           ]
         );
         ticketId = result.insertId;
+        if (Number(result.affectedRows) === 2) {
+          isDuplicateUpdate = true;
+        }
       } else {
         const [result] = await db.execute(
           `INSERT INTO kitchen_tickets
@@ -665,13 +680,15 @@ async function createTicketForOrder({
       if (!ticketId) {
         const [retryRow] = await db.execute('SELECT id FROM kitchen_tickets WHERE order_id = ? LIMIT 1', [orderId]);
         ticketId = retryRow[0]?.id || null;
+        if (ticketId) isDuplicateUpdate = true;
       }
     }
 
-    const [[ktTimes]] = await db.execute(
+    const [ktTimeRows] = await db.execute(
       'SELECT created_at, updated_at FROM kitchen_tickets WHERE id = ?',
       [ticketId]
     );
+    const ktTimes = ktTimeRows && ktTimeRows[0] ? ktTimeRows[0] : null;
     const createdAtIso = toIsoTimestamp(ktTimes?.created_at || existing[0]?.created_at) || new Date().toISOString();
     const updatedAtIso = toIsoTimestamp(ktTimes?.updated_at) || new Date().toISOString();
 
@@ -702,16 +719,17 @@ async function createTicketForOrder({
       if (resolvedLocationId) {
         emitToBusiness(
           businessId,
-          isUpdate ? 'kitchen_ticket_updated' : 'kitchen_ticket_created',
+          isDuplicateUpdate ? 'kitchen_ticket_updated' : 'kitchen_ticket_created',
           payload
         );
       } else {
-        console.warn(`[KitchenTicket] Skipping kitchen_ticket_${isUpdate ? 'updated' : 'created'} staff emit for order ${orderId}: missing location_id.`);
+        console.warn(`[KitchenTicket] Skipping kitchen_ticket_${isDuplicateUpdate ? 'updated' : 'created'} staff emit for order ${orderId}: missing location_id.`);
       }
       if (tableId) {
         emitToTable(tableId, 'kitchen_ticket_updated', payload, businessId);
       }
     }
+    return payload;
   } catch (err) {
     console.error('createTicketForOrder failed (non-fatal):', err.message);
   }
@@ -885,10 +903,11 @@ async function createTicketForDeliveryOrder(deliveryOrder) {
       }
     }
 
-    const [[ktTimes]] = await db.execute(
+    const [ktTimeRows] = await db.execute(
       'SELECT created_at, updated_at FROM kitchen_tickets WHERE id = ?',
       [ticketId]
     );
+    const ktTimes = ktTimeRows && ktTimeRows[0] ? ktTimeRows[0] : null;
     const createdAtIso = toIsoTimestamp(ktTimes?.created_at || existing[0]?.created_at) || new Date().toISOString();
     const updatedAtIso = toIsoTimestamp(ktTimes?.updated_at) || new Date().toISOString();
 
@@ -1031,7 +1050,8 @@ async function closeTicketsForOrder(orderId, businessId = null, orderFallback = 
       let locId = kt.location_id ?? orderFallback.location_id ?? null;
       if (!locId && kt.order_id) {
         try {
-          const ordRow = await findOrderAcrossTables(kt.order_id, null);
+          const foundOrd = await findOrderAcrossTables(db, kt.order_id);
+          const ordRow = foundOrd?.row || null;
           if (ordRow?.location_id) locId = ordRow.location_id;
         } catch (_) {}
       }
@@ -1229,7 +1249,7 @@ async function getKitchenTickets(req, res) {
        LEFT JOIN customers dc ON dc.id = d.customer_id
        LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
        ${whereStr}
-       ORDER BY kt.created_at ASC
+       ORDER BY kt.created_at DESC, kt.id DESC
        LIMIT ${limit} OFFSET ${offset}`,
       queryParams
     );
@@ -1275,7 +1295,12 @@ async function getKitchenTickets(req, res) {
     if (orderIds.length > 0) {
       const voidByOrder = await readVoidItemsByOrderIds(orderIds, tickets);
       for (const ticket of tickets) {
-        ticket.void_items = voidByOrder.get(ticket.order_id) || [];
+        ticket.void_items = ticket.order_id ? (voidByOrder.get(ticket.order_id) || []) : [];
+        delete ticket.ticket_void_items;
+      }
+    } else {
+      for (const ticket of tickets) {
+        ticket.void_items = [];
         delete ticket.ticket_void_items;
       }
     }

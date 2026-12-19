@@ -2510,6 +2510,8 @@ async function createOrder(req, res) {
     }
 
     await conn.commit();
+    conn.release();
+    conn = null;
 
     if (stockUpdatesToBroadcast.length > 0) {
       try {
@@ -4135,6 +4137,8 @@ async function updateOrderStatus(req, res) {
     }
 
     await conn.commit();
+    conn.release();
+    conn = null;
 
     if (stockUpdatesOnStatusChange.length > 0) {
       try {
@@ -5469,7 +5473,7 @@ async function appendItemsToTableOrder(req, res) {
         ? computeNormalDiscount(newSubtotal, discountTypeVal, discountVal)
         : round2(Math.min(newSubtotal, Math.max(0, parseFloat(order.discount_amount) || 0))))
       : 0;
-    const appendBizTaxCfg = await getBusinessTaxConfig(db, bId, {
+    const appendBizTaxCfg = await getBusinessTaxConfig(appendConn, bId, {
       overrideTaxGroupId: order.tax_group_id != null ? order.tax_group_id : undefined,
       locationId: orderLocationId,
     });
@@ -5488,7 +5492,7 @@ async function appendItemsToTableOrder(req, res) {
       let accumOther = 0;
       for (const item of appendCouponInputs) {
         const v = await validateCouponForCart({
-          runner: db,
+          runner: appendConn,
           businessId: bId,
           locationId: orderLocationId,
           couponId: item.coupon_id,
@@ -5516,7 +5520,7 @@ async function appendItemsToTableOrder(req, res) {
     const {
       featureState: appendProductTaxState,
       items: enrichedAppendItems,
-    } = await enrichItemsWithProductTax(db, bId, orderLocationId, calcAppendItems, {
+    } = await enrichItemsWithProductTax(appendConn, bId, orderLocationId, calcAppendItems, {
       existingItemSnapshotsByKey: new Map(
         existingItems.filter((ei) => ei.id).map((ei) => [Number(ei.id), ei.tax_breakdown])
       ),
@@ -5550,7 +5554,7 @@ async function appendItemsToTableOrder(req, res) {
     const grandTotal = totals.grand_total;
 
     // Apply Round-Off matching POS calculation
-    const roundOffSettings = await getBusinessRoundOffSettings(db, bId, orderLocationId);
+    const roundOffSettings = await getBusinessRoundOffSettings(appendConn, bId, orderLocationId);
     let originalAmt = grandTotal;
     let roundOffAmt = 0.00;
     let payableAmt = grandTotal;
@@ -5582,7 +5586,7 @@ async function appendItemsToTableOrder(req, res) {
       : (order.customer_phone || (req.customer?.phone ? String(req.customer.phone).trim().substring(0, 30) : null));
 
     if (customer_id || customer_name || customer_phone || req.customer) {
-      const resolvedCust = await resolveCustomerRecord(db, {
+      const resolvedCust = await resolveCustomerRecord(appendConn, {
         customerId: resolvedAppendCustomerId,
         customerName: customerVal,
         customerPhone: customerPhoneVal,
@@ -5671,6 +5675,8 @@ async function appendItemsToTableOrder(req, res) {
     // Keep table reserved
     await appendConn.execute("UPDATE tables SET status = 'Reserved' WHERE id = ?", [tId]);
     await appendConn.commit();
+    appendConn.release();
+    appendConn = null;
 
     if (appendUpdatedStocks.length > 0) {
       try {

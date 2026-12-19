@@ -1319,6 +1319,8 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         order_status: statusVal,
         table_id: serverRow.table_id,
         table_name: serverRow.table_name,
+        customer_name: mergedCustName || null,
+        notes: rawOrderNotes || serverRow.notes || null,
         grand_total: finalGrandTotalVal,
         revision_number: nextRev,
         location_id: orderLocationId,
@@ -1326,6 +1328,9 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
         kitchen_ticket_status: ticketRes?.kitchen_ticket_status || null,
         kds_persisted: Boolean(ticketRes?.ticket_id),
         is_active_kds: Boolean(ticketRes?.is_active_kds),
+        ticket_items: Array.isArray(ticketRes?.items) ? ticketRes.items : [],
+        ticket_void_items: Array.isArray(ticketRes?.void_items) ? ticketRes.void_items : [],
+        ticket_created_at: ticketRes?.created_at || null,
       };
     }
 
@@ -1841,6 +1846,8 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       order_status: statusVal,
       table_id: tId,
       table_name: typeVal === 'DineIn' ? (rawOrder.table_name || tableRecord?.table_name || null) : null,
+      customer_name: resolvedCustomer.customerName || null,
+      notes: rawOrderNotes || null,
       grand_total: finalGrandTotalVal,
       revision_number: 1,
       location_id: orderLocationId,
@@ -1848,6 +1855,9 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       kitchen_ticket_status: ticketRes?.kitchen_ticket_status || null,
       kds_persisted: Boolean(ticketRes?.ticket_id),
       is_active_kds: Boolean(ticketRes?.is_active_kds),
+      ticket_items: Array.isArray(ticketRes?.items) ? ticketRes.items : [],
+      ticket_void_items: Array.isArray(ticketRes?.void_items) ? ticketRes.void_items : [],
+      ticket_created_at: ticketRes?.created_at || null,
     };
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
@@ -1988,6 +1998,30 @@ async function syncOrdersBatch(req, res) {
               kitchen_ticket_status: 'Closed',
               is_voided: false,
             });
+          } else if (u.is_active_kds && u.ticket_id && Array.isArray(u.ticket_items) && u.ticket_items.length > 0) {
+            emitToBusiness(
+              businessId,
+              u.was_merged_existing ? 'kitchen_ticket_updated' : 'kitchen_ticket_created',
+              {
+                ticket_id: u.ticket_id,
+                order_id: u.server_order_id,
+                order_number: u.order_number,
+                order_type: u.order_type,
+                business_id: businessId,
+                location_id: u.location_id,
+                table_id: u.table_id,
+                table_name: u.table_name,
+                customer_name: u.customer_name || null,
+                notes: u.notes || null,
+                kitchen_ticket_status: u.kitchen_ticket_status || 'KitchenIn',
+                items: u.ticket_items,
+                void_items: u.ticket_void_items || [],
+                grand_total: u.grand_total,
+                pos_order_status: u.order_status,
+                created_at: u.ticket_created_at || new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              }
+            );
           }
         } catch (emitErr) {
           console.warn('[OfflineSync] live terminal distribute warning:', emitErr.message);

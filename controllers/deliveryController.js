@@ -1766,6 +1766,8 @@ async function updateDeliveryOrderStatus(req, res) {
       [orderId]
     );
     await conn.commit();
+    conn.release();
+    conn = null;
 
     const updatedOrder = updatedRows[0];
     if (nextStatus === 'Started' && updatedOrder) {
