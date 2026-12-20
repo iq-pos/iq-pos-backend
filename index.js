@@ -112,9 +112,10 @@ app.use(
     ],
   })
 );
-app.use(express.json());
+const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT || '50mb';
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: JSON_BODY_LIMIT }));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Terminal Management Portal — plain HTML/CSS/JS served straight from Express.
@@ -240,6 +241,18 @@ app.use((req, res) => {
 
 // ── Global error handler ─────────────────────────────
 app.use((err, req, res, next) => {
+  if (
+    err &&
+    (err.type === 'entity.too.large' ||
+      err.status === 413 ||
+      err.statusCode === 413)
+  ) {
+    return res.status(413).json({
+      success: false,
+      code: 'PAYLOAD_TOO_LARGE',
+      message: 'Request payload is too large. Please retry with a smaller batch.',
+    });
+  }
   console.error('Unhandled error:', err);
   res.status(500).json({ success: false, message: 'Internal server error.' });
 });
