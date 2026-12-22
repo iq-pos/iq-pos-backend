@@ -54,6 +54,7 @@ const {
   decryptPartnerPassword,
   verifyPartnerPassword,
 } = require('../utils/partnerPasswordCrypto');
+const { isLocationMapModuleEnabled } = require('../utils/locationModuleHelper');
 const stockService = require('../services/stockService');
 
 const CUSTOMER_JWT_SECRET = process.env.JWT_SECRET || 'iq_pos_smart_ordering_jwt_secret_key_2026';
@@ -508,11 +509,13 @@ async function getDeliveryPublicConfig(req, res) {
 
     const config = formatDeliveryConfig(cfgRows[0] || null, req, businessId, locationId);
     const banners = bannerRows.map((b) => formatDeliveryBanner(b, req));
+    const locationMapEnabled = await isLocationMapModuleEnabled(db, businessId, locationId);
 
     return res.status(200).json({
       success: true,
       business_id: businessId,
       location_id: locationId,
+      module_location_map: Boolean(locationMapEnabled),
       config,
       logo_url: config.logo_full_url,
       logo: config.logo_full_url ? { image_url: config.logo_url, full_url: config.logo_full_url } : null,
@@ -2176,6 +2179,13 @@ async function getDeliveryOrderRoute(req, res) {
     if (req.locationScope === 'single' && req.locationId && Number(row.location_id) !== Number(req.locationId)) {
       return res.status(403).json({ success: false, message: 'Order does not belong to this location.' });
     }
+    const locationMapEnabled = await isLocationMapModuleEnabled(db, businessId, row.location_id);
+    if (!locationMapEnabled) {
+      return res.status(403).json({
+        success: false,
+        message: 'Location & Maps module is not enabled for this location.',
+      });
+    }
 
     const originLat = parseCoordOrNull(row.restaurant_latitude);
     const originLng = parseCoordOrNull(row.restaurant_longitude);
@@ -2430,9 +2440,12 @@ async function partnerLogin(req, res) {
       { expiresIn: '14d' }
     );
 
+    const locationMapEnabled = await isLocationMapModuleEnabled(db, businessId, locationId);
+
     return res.status(200).json({
       success: true,
       token,
+      module_location_map: Boolean(locationMapEnabled),
       partner: {
         ...formatPartnerRow(partner),
         location_name: partner.location_name || null,
@@ -2474,8 +2487,15 @@ async function getPartnerOrders(req, res) {
       [partner.business_id, partner.location_id, partner.partner_id, ...statuses]
     );
 
+    const locationMapEnabled = await isLocationMapModuleEnabled(
+      db,
+      partner.business_id,
+      partner.location_id
+    );
+
     return res.status(200).json({
       success: true,
+      module_location_map: Boolean(locationMapEnabled),
       orders: rows.map(formatDeliveryOrder),
     });
   } catch (error) {
@@ -2509,8 +2529,14 @@ async function getPartnerOrderById(req, res) {
     if (rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Assigned order not found.' });
     }
+    const locationMapEnabled = await isLocationMapModuleEnabled(
+      db,
+      partner.business_id,
+      partner.location_id
+    );
     return res.status(200).json({
       success: true,
+      module_location_map: Boolean(locationMapEnabled),
       order: formatDeliveryOrder(rows[0]),
     });
   } catch (error) {

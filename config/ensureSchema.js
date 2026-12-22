@@ -1937,6 +1937,7 @@ async function ensureBusinessModulesSchema() {
           module_smart_ordering TINYINT(1) NOT NULL DEFAULT 0,
           module_sales_commission TINYINT(1) NOT NULL DEFAULT 0,
           module_product_tax TINYINT(1) NOT NULL DEFAULT 0,
+          module_location_map TINYINT(1) NOT NULL DEFAULT 0,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_pos_modules_business (business_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1954,6 +1955,7 @@ async function ensureBusinessModulesSchema() {
       await ensureColumn('pos_modules', 'module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('pos_modules', 'module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('pos_modules', 'module_location_map', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('pos_modules', 'updated_at', 'TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
       await ensureIndex('pos_modules', 'idx_pos_modules_business', 'business_id');
     }
@@ -1971,9 +1973,10 @@ async function ensureBusinessModulesSchema() {
         module_stock_management,
         module_smart_ordering,
         module_sales_commission,
-        module_product_tax
+        module_product_tax,
+        module_location_map
       )
-      SELECT DISTINCT u.business_id, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0
+      SELECT DISTINCT u.business_id, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0
       FROM users u
       WHERE (u.role = 'Admin' OR u.company_name IS NOT NULL)
         AND u.business_id IS NOT NULL
@@ -2305,9 +2308,11 @@ async function ensureProductWiseTaxSchema() {
   try {
     if (await tableExists('locations')) {
       await ensureColumn('locations', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('locations', 'module_location_map', 'TINYINT(1) NOT NULL DEFAULT 0');
     }
     if (await tableExists('pos_modules')) {
       await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('pos_modules', 'module_location_map', 'TINYINT(1) NOT NULL DEFAULT 0');
     }
     if (await tableExists('product_locations')) {
       await ensureColumn('product_locations', 'product_tax_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
@@ -2959,7 +2964,7 @@ async function migrateLegacyProductModifiersAndDropTable() {
   } catch (err) {
     try {
       await conn.rollback();
-    } catch (_) {}
+    } catch (_) { }
     throw err;
   } finally {
     conn.release();
@@ -3626,6 +3631,7 @@ async function ensureLocationSchema() {
       ['module_smart_ordering', 'TINYINT(1) NOT NULL DEFAULT 0'],
       ['module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0'],
       ['module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      ['module_location_map', 'TINYINT(1) NOT NULL DEFAULT 0'],
     ];
     const addedLocLicenseCols = new Map();
 
@@ -3663,6 +3669,7 @@ async function ensureLocationSchema() {
           module_smart_ordering      TINYINT(1) NOT NULL DEFAULT 0,
           module_sales_commission    TINYINT(1) NOT NULL DEFAULT 0,
           module_product_tax         TINYINT(1) NOT NULL DEFAULT 0,
+          module_location_map        TINYINT(1) NOT NULL DEFAULT 0,
           created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY uq_locations_biz_code (business_id, location_code),
@@ -4761,7 +4768,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
       `SELECT module_dine_in, module_quick_sale, module_analytics_dashboard,
               module_printers, module_barcode, module_email_configuration,
               module_stock_management, module_smart_ordering, module_sales_commission,
-              module_product_tax
+              module_product_tax, module_location_map
          FROM pos_modules
         WHERE business_id = ?
         ORDER BY location_id ASC LIMIT 1`,
@@ -4774,8 +4781,9 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
            business_id, location_id, module_dine_in, module_quick_sale,
            module_analytics_dashboard, module_printers, module_barcode,
            module_email_configuration, module_stock_management,
-           module_smart_ordering, module_sales_commission, module_product_tax
-         ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           module_smart_ordering, module_sales_commission, module_product_tax,
+           module_location_map
+         ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           bizId,
           locId,
@@ -4788,6 +4796,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
           pm.module_smart_ordering ? 1 : 0,
           pm.module_sales_commission ? 1 : 0,
           pm.module_product_tax ? 1 : 0,
+          pm.module_location_map ? 1 : 0,
         ]
       );
     }
@@ -5017,14 +5026,16 @@ async function ensureDeliverySchema() {
     if (!(await tableExists('delivery_partners'))) {
       await db.query(`
         CREATE TABLE delivery_partners (
-          id          INT AUTO_INCREMENT PRIMARY KEY,
-          business_id VARCHAR(50) NOT NULL,
-          location_id INT NOT NULL,
-          name        VARCHAR(150) NOT NULL,
-          phone       VARCHAR(30) NOT NULL,
-          status      ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
-          created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          id            INT AUTO_INCREMENT PRIMARY KEY,
+          business_id   VARCHAR(50) NOT NULL,
+          location_id   INT NOT NULL,
+          name          VARCHAR(150) NOT NULL,
+          phone         VARCHAR(30) NOT NULL,
+          password_hash VARCHAR(255) NULL,
+          status        ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+          last_login_at DATETIME NULL,
+          created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY uq_dp_biz_loc_phone (business_id, location_id, phone),
           KEY idx_dp_biz_loc_status (business_id, location_id, status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci

@@ -27,6 +27,7 @@ const MODULE_KEYS = [
   'module_smart_ordering',
   'module_sales_commission',
   'module_product_tax',
+  'module_location_map',
 ];
 
 function extractModuleFlags(row) {
@@ -41,6 +42,7 @@ function extractModuleFlags(row) {
     module_smart_ordering: Boolean(row?.module_smart_ordering),
     module_sales_commission: Boolean(row?.module_sales_commission),
     module_product_tax: Boolean(row?.module_product_tax),
+    module_location_map: Boolean(row?.module_location_map),
   };
 }
 
@@ -82,7 +84,8 @@ async function resolveAccountLocation(req, businessId) {
                 COALESCE(module_stock_management, 0) AS module_stock_management,
                 COALESCE(module_smart_ordering, 0) AS module_smart_ordering,
                 COALESCE(module_sales_commission, 0) AS module_sales_commission,
-                COALESCE(module_product_tax, 0) AS module_product_tax
+                COALESCE(module_product_tax, 0) AS module_product_tax,
+                COALESCE(module_location_map, 0) AS module_location_map
            FROM locations
           WHERE id = ? AND business_id = ?
           LIMIT 1`,
@@ -555,7 +558,8 @@ async function updateBusinessModules(req, res) {
               COALESCE(module_stock_management, 0) AS module_stock_management,
               COALESCE(module_smart_ordering, 0) AS module_smart_ordering,
               COALESCE(module_sales_commission, 0) AS module_sales_commission,
-              COALESCE(module_product_tax, 0) AS module_product_tax
+              COALESCE(module_product_tax, 0) AS module_product_tax,
+              COALESCE(module_location_map, 0) AS module_location_map
          FROM locations
         WHERE id = ? AND business_id = ?
         LIMIT 1`,
@@ -583,6 +587,7 @@ async function updateBusinessModules(req, res) {
     const smartOrdering = superAdmin.module_smart_ordering && toBool(req.body.module_smart_ordering) ? 1 : 0;
     const salesCommission = superAdmin.module_sales_commission && toBool(req.body.module_sales_commission) ? 1 : 0;
     const productTax = superAdmin.module_product_tax && toBool(req.body.module_product_tax) ? 1 : 0;
+    const locationMap = superAdmin.module_location_map && toBool(req.body.module_location_map) ? 1 : 0;
 
     // 2. Upsert into pos_modules (unique business_id + location_id)
     await db.execute(
@@ -598,8 +603,9 @@ async function updateBusinessModules(req, res) {
         module_stock_management,
         module_smart_ordering,
         module_sales_commission,
-        module_product_tax
-      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+        module_product_tax,
+        module_location_map
+      ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         module_dine_in = VALUES(module_dine_in),
         module_quick_sale = 1,
@@ -611,8 +617,9 @@ async function updateBusinessModules(req, res) {
         module_smart_ordering = VALUES(module_smart_ordering),
         module_sales_commission = VALUES(module_sales_commission),
         module_product_tax = VALUES(module_product_tax),
+        module_location_map = VALUES(module_location_map),
         updated_at = CURRENT_TIMESTAMP`,
-      [bizId, targetLocationId, dineIn, analytics, printers, barcode, emailConfig, stock, smartOrdering, salesCommission, productTax]
+      [bizId, targetLocationId, dineIn, analytics, printers, barcode, emailConfig, stock, smartOrdering, salesCommission, productTax, locationMap]
     );
 
     const customerSelections = {
@@ -626,6 +633,7 @@ async function updateBusinessModules(req, res) {
       module_smart_ordering: Boolean(smartOrdering),
       module_sales_commission: Boolean(salesCommission),
       module_product_tax: Boolean(productTax),
+      module_location_map: Boolean(locationMap),
     };
 
     const effectiveModules = combineEffectiveModules(superAdmin, customerSelections);

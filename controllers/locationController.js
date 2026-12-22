@@ -2,6 +2,7 @@ const db = require('../config/db');
 const { seedDefaultSettingsForLocation } = require('../config/ensureSchema');
 const { toDateString } = require('../utils/license');
 const { parseOptionalCoordinates, parseCoordOrNull } = require('../utils/geoValidator');
+const { isLocationMapModuleEnabled } = require('../utils/locationModuleHelper');
 const {
   LOCATION_SELECT_FIELDS,
   getDefaultLocationForBusiness,
@@ -54,6 +55,7 @@ function formatLocationRow(row, counts = {}) {
     module_smart_ordering: Boolean(row.module_smart_ordering),
     module_sales_commission: Boolean(row.module_sales_commission),
     module_product_tax: Boolean(row.module_product_tax),
+    module_location_map: Boolean(row.module_location_map),
     terminals_count: Number(c.terminals_count || 0),
     tables_count: Number(c.tables_count || 0),
     staff_count: Number(c.staff_count || 0),
@@ -240,8 +242,8 @@ async function createLocation(req, res) {
           expiration_date, renewal_date, renewal_status,
           module_dine_in, module_quick_sale, module_analytics_dashboard,
           module_printers, module_barcode, module_email_configuration,
-          module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)`,
+          module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax, module_location_map)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)`,
       [
         businessId,
         locationCode,
@@ -669,6 +671,14 @@ async function updateLocationCoordinates(req, res) {
     const locId = parseInt(req.params.id, 10);
     if (!Number.isFinite(locId) || locId <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid location ID.' });
+    }
+
+    const locationMapEnabled = await isLocationMapModuleEnabled(db, businessId, locId);
+    if (!locationMapEnabled) {
+      return res.status(403).json({
+        success: false,
+        message: 'Location & Maps module is not enabled for this location.',
+      });
     }
 
     const coords = parseOptionalCoordinates(req.body || {});

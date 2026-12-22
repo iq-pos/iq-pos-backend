@@ -394,6 +394,16 @@ document.addEventListener('DOMContentLoaded', () => {
       border: 'rgba(14, 165, 233, 0.3)',
       locked: false,
     },
+    {
+      key: 'module_location_map',
+      title: 'Location & Maps',
+      desc: 'Google Maps pins, POS delivery route & ETA view, customer Add Location, and Delivery Partner navigation.',
+      icon: 'fa-map-location-dot',
+      bg: 'rgba(37, 99, 235, 0.15)',
+      color: '#2563eb',
+      border: 'rgba(37, 99, 235, 0.3)',
+      locked: false,
+    },
   ];
 
   function renewalStatusClass(status) {

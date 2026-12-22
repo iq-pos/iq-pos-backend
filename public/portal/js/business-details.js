@@ -75,6 +75,12 @@
       desc: 'Per-product tax rules alongside Global Tax Group or Overall Tax.',
       locked: false,
     },
+    {
+      key: 'module_location_map',
+      name: 'Location & Maps',
+      desc: 'Google Maps pins, POS delivery route & ETA view, customer Add Location, and Delivery Partner navigation.',
+      locked: false,
+    },
   ];
 
   var currentData = null;

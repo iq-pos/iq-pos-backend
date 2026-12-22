@@ -23,6 +23,7 @@ const {
   parseOptionalCoordinates,
   parseCoordOrNull,
 } = require('../utils/geoValidator');
+const { isLocationMapModuleEnabled } = require('../utils/locationModuleHelper');
 
 async function resolvePublicCustomerLocationId(req, businessId) {
   if (req?.locationScope === 'single' && req.locationId) return Number(req.locationId);
@@ -111,6 +112,9 @@ async function getCustomerSettings(req, res) {
     const rawBiz = resolveBusinessIdFromReq(req);
     const pubLocId = rawBiz ? await resolvePublicCustomerLocationId(req, rawBiz) : null;
     const cfg = await getBusinessCustomerSettings(db, rawBiz || null, pubLocId);
+    const locationMapEnabled = rawBiz
+      ? await isLocationMapModuleEnabled(db, rawBiz, pubLocId)
+      : false;
 
     return res.status(200).json({
       success: true,
@@ -123,6 +127,7 @@ async function getCustomerSettings(req, res) {
       customer_credits_enabled: cfg.customer_credits_enabled,
       customer_points_enabled: cfg.customer_points_enabled,
       guest_login_enabled: cfg.guest_login_enabled,
+      module_location_map: Boolean(locationMapEnabled),
     });
   } catch (error) {
     console.error('getCustomerSettings error:', error);
