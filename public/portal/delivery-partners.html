@@ -12,18 +12,44 @@
     .fd-stat-val { font-size: 24px; font-weight: 800; color: #0f172a; margin-top: 4px; }
     .fd-card { background: #fff; border: 1.5px solid var(--border); border-radius: 16px; padding: 20px 24px; box-shadow: var(--shadow-sm); }
     .fd-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+    .fd-table-wrap { overflow-x: auto; }
     .fd-table { width: 100%; border-collapse: collapse; }
     .fd-table th { text-align: left; font-size: 12px; color: var(--text-med); text-transform: uppercase; padding: 10px; border-bottom: 1.5px solid var(--border); }
     .fd-table td { padding: 12px 10px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
+    .fd-actions { display: inline-flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
     .fd-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
     .fd-badge.active { background: #dcfce7; color: #166534; }
     .fd-badge.inactive { background: #f1f5f9; color: #64748b; }
-    .fd-modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.45); display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
+    .fd-modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.48); display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
     .fd-modal-bg.open { display: flex; }
-    .fd-modal { background: #fff; border-radius: 16px; width: 100%; max-width: 440px; padding: 22px 24px; box-shadow: 0 24px 48px rgba(15,23,42,0.22); }
+    .fd-modal { background: #fff; border-radius: 16px; width: 100%; max-width: 460px; max-height: 92vh; overflow-y: auto; padding: 22px 24px; box-shadow: 0 24px 48px rgba(15,23,42,0.22); }
+    .fd-modal-sub { margin: -8px 0 14px; font-size: 12.5px; color: #64748b; line-height: 1.4; }
     .fd-field { margin-bottom: 14px; }
     .fd-field label { display: block; font-size: 12.5px; font-weight: 700; color: #334155; margin-bottom: 6px; }
-    .fd-field input, .fd-field select { width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 9px; font-size: 14px; }
+    .fd-field input, .fd-field select { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 9px; font-size: 14px; }
+    .fd-field input:focus, .fd-field select:focus { outline: none; border-color: #16a34a; }
+    .fd-pw-wrap { position: relative; }
+    .fd-pw-wrap input { padding-right: 60px; }
+    .fd-pw-toggle { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: transparent; color: #475569; font-size: 12px; font-weight: 700; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+    .fd-pw-toggle:hover { background: #f1f5f9; color: #0f172a; }
+    .fd-error { display: none; background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 9px; padding: 9px 12px; font-size: 12.5px; font-weight: 600; margin-bottom: 12px; line-height: 1.4; }
+    .fd-error.open { display: block; }
+    .fd-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .fd-info-lbl { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px; }
+    .fd-info-val { font-size: 14px; font-weight: 700; color: #0f172a; margin-top: 3px; word-break: break-word; }
+    .fd-pw-panel { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-top: 8px; }
+    .fd-pw-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .fd-pw-panel-title { font-size: 13px; font-weight: 700; color: #0f172a; }
+    .fd-pw-panel-desc { font-size: 12px; color: #64748b; margin-top: 2px; line-height: 1.4; }
+    .fd-pw-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .fd-pw-warn { margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.4; }
+    .fd-pw-revealed { margin-top: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .fd-pw-revealed-lbl { font-size: 11px; font-weight: 700; color: #15803d; text-transform: uppercase; letter-spacing: 0.4px; }
+    .fd-pw-revealed-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 700; color: #0f172a; margin-top: 2px; word-break: break-all; }
+    .fd-divider { border-top: 1px solid #e2e8f0; padding-top: 14px; margin-top: 8px; }
+    .fd-verify-title { font-size: 12.5px; font-weight: 700; color: #0f172a; margin-bottom: 10px; }
+    .fd-modal-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+    .fd-btn-sm { padding: 6px 10px; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -57,17 +83,19 @@
           </div>
         </div>
 
-        <div id="partners-table-wrap">
+        <div class="fd-table-wrap" id="partners-table-wrap">
           <p style="color:#64748b; text-align:center; padding:24px;">Loading delivery partners...</p>
         </div>
       </div>
     </main>
   </div>
 
+  <!-- Add / Edit Delivery Partner Modal -->
   <div class="fd-modal-bg" id="partner-modal-bg">
     <div class="fd-modal">
       <h3 id="modal-title" style="margin:0 0 14px 0;">Add Delivery Partner</h3>
       <form id="partner-form">
+        <div class="fd-error" id="partner-form-error"></div>
         <div class="fd-field">
           <label for="partner-name">Partner Name *</label>
           <input type="text" id="partner-name" required />
@@ -76,6 +104,13 @@
           <label for="partner-phone">Phone Number *</label>
           <input type="text" id="partner-phone" required />
         </div>
+        <div class="fd-field" id="create-password-field">
+          <label for="partner-password">Password (Optional)</label>
+          <div class="fd-pw-wrap">
+            <input type="password" id="partner-password" maxlength="100" autocomplete="new-password" placeholder="Min 4 characters for Partner App login" />
+            <button type="button" class="fd-pw-toggle" data-toggle-target="partner-password">Show</button>
+          </div>
+        </div>
         <div class="fd-field">
           <label for="partner-status">Status</label>
           <select id="partner-status">
@@ -83,9 +118,85 @@
             <option value="Inactive">Inactive</option>
           </select>
         </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+        <div id="edit-password-panel"></div>
+        <div class="fd-modal-foot">
           <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancel</button>
           <button type="submit" class="btn btn-primary" id="btn-save-partner">Save Partner</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- View Delivery Partner Details Modal -->
+  <div class="fd-modal-bg" id="view-modal-bg">
+    <div class="fd-modal">
+      <h3 style="margin:0 0 10px 0;">Delivery Partner Details</h3>
+      <p class="fd-modal-sub" id="view-modal-sub"></p>
+      <div class="fd-info-grid" id="view-partner-info"></div>
+      <div id="view-password-panel"></div>
+      <div class="fd-modal-foot">
+        <button type="button" class="btn btn-secondary" id="btn-close-view">Close</button>
+        <button type="button" class="btn btn-primary" id="btn-view-to-edit">Edit Partner</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Verify Admin Password Modal (for View Password) -->
+  <div class="fd-modal-bg" id="verify-modal-bg">
+    <div class="fd-modal">
+      <h3 style="margin:0 0 10px 0;">Verify Admin Password</h3>
+      <p class="fd-modal-sub" id="verify-modal-sub"></p>
+      <form id="verify-form">
+        <div class="fd-error" id="verify-error"></div>
+        <div class="fd-field">
+          <label for="verify-admin-password">Your Admin Password *</label>
+          <div class="fd-pw-wrap">
+            <input type="password" id="verify-admin-password" autocomplete="current-password" placeholder="Enter currently logged-in admin password" required />
+            <button type="button" class="fd-pw-toggle" data-toggle-target="verify-admin-password">Show</button>
+          </div>
+        </div>
+        <div class="fd-modal-foot">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-verify">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-verify">Verify &amp; View</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Reset Partner Password Modal -->
+  <div class="fd-modal-bg" id="reset-modal-bg">
+    <div class="fd-modal">
+      <h3 style="margin:0 0 10px 0;">Reset Partner Password</h3>
+      <p class="fd-modal-sub" id="reset-modal-sub"></p>
+      <form id="reset-form">
+        <div class="fd-error" id="reset-error"></div>
+        <div class="fd-field">
+          <label for="reset-new-password">New Password *</label>
+          <div class="fd-pw-wrap">
+            <input type="password" id="reset-new-password" maxlength="100" autocomplete="new-password" placeholder="Minimum 4 characters" required />
+            <button type="button" class="fd-pw-toggle" data-toggle-target="reset-new-password">Show</button>
+          </div>
+        </div>
+        <div class="fd-field">
+          <label for="reset-confirm-password">Confirm Password *</label>
+          <div class="fd-pw-wrap">
+            <input type="password" id="reset-confirm-password" maxlength="100" autocomplete="new-password" placeholder="Re-enter new password" required />
+            <button type="button" class="fd-pw-toggle" data-toggle-target="reset-confirm-password">Show</button>
+          </div>
+        </div>
+        <div class="fd-divider">
+          <div class="fd-verify-title">Admin Verification Required</div>
+          <div class="fd-field">
+            <label for="reset-admin-password">Your Admin Password *</label>
+            <div class="fd-pw-wrap">
+              <input type="password" id="reset-admin-password" autocomplete="current-password" placeholder="Enter currently logged-in admin password" required />
+              <button type="button" class="fd-pw-toggle" data-toggle-target="reset-admin-password">Show</button>
+            </div>
+          </div>
+        </div>
+        <div class="fd-modal-foot">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-reset">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-reset">Reset Password</button>
         </div>
       </form>
     </div>
