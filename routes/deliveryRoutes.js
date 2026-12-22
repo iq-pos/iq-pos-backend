@@ -10,6 +10,8 @@ const {
   getDeliveryPartners,
   createDeliveryPartner,
   updateDeliveryPartner,
+  viewDeliveryPartnerPassword,
+  resetDeliveryPartnerPassword,
   toggleDeliveryPartnerStatus,
   deleteDeliveryPartner,
   getAdminDeliveryConfig,
@@ -45,6 +47,8 @@ router.get('/my-orders', getCustomerDeliveryOrders);
 router.get('/partners', requireAuth, getDeliveryPartners);
 router.post('/partners', requireAuth, createDeliveryPartner);
 router.put('/partners/:id', requireAuth, updateDeliveryPartner);
+router.post('/partners/:id/view-password', requireAuth, viewDeliveryPartnerPassword);
+router.post('/partners/:id/reset-password', requireAuth, resetDeliveryPartnerPassword);
 router.patch('/partners/:id/status', requireAuth, toggleDeliveryPartnerStatus);
 router.delete('/partners/:id', requireAuth, deleteDeliveryPartner);
 

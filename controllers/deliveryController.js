@@ -48,6 +48,12 @@ const {
   createTicketForDeliveryOrder,
   closeTicketsForDeliveryOrder,
 } = require('./kitchenTicketController');
+const {
+  isEncryptedPassword,
+  encryptPartnerPassword,
+  decryptPartnerPassword,
+  verifyPartnerPassword,
+} = require('../utils/partnerPasswordCrypto');
 const stockService = require('../services/stockService');
 
 const CUSTOMER_JWT_SECRET = process.env.JWT_SECRET || 'iq_pos_smart_ordering_jwt_secret_key_2026';
@@ -57,6 +63,7 @@ const PARTNER_JWT_SECRET =
 
 function formatPartnerRow(row) {
   if (!row) return null;
+  const stored = row.password_hash ? String(row.password_hash) : '';
   return {
     id: Number(row.id),
     business_id: row.business_id,
@@ -64,11 +71,59 @@ function formatPartnerRow(row) {
     name: row.name,
     phone: row.phone,
     status: row.status || 'Active',
-    has_password: Boolean(row.password_hash && String(row.password_hash).length > 0),
+    has_password: stored.length > 0,
+    can_view_password: isEncryptedPassword(stored),
     last_login_at: row.last_login_at || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+/**
+ * Verifies the currently logged-in admin user's password from the `users` table.
+ * Returns HTTP 403 (not 401) on mismatch so AdminApi does not clear a valid JWT session.
+ */
+async function verifyCurrentAdminPassword(req, res, businessId, adminPassword) {
+  const candidate = String(adminPassword ?? '');
+  if (!candidate) {
+    res.status(400).json({
+      success: false,
+      message: 'Please enter your admin password to verify.',
+    });
+    return false;
+  }
+
+  const [userRows] = await db.execute(
+    'SELECT id, business_id, password FROM users WHERE id = ? LIMIT 1',
+    [req.user.id]
+  );
+  if (userRows.length === 0) {
+    res.status(403).json({
+      success: false,
+      message: 'Unable to verify admin account.',
+    });
+    return false;
+  }
+
+  const adminUser = userRows[0];
+  if (adminUser.business_id && String(adminUser.business_id).trim() !== String(businessId).trim()) {
+    res.status(403).json({
+      success: false,
+      message: 'Access denied for this business.',
+    });
+    return false;
+  }
+
+  const matches = await bcrypt.compare(candidate, String(adminUser.password || ''));
+  if (!matches) {
+    res.status(403).json({
+      success: false,
+      message: 'Incorrect admin password. Please try again.',
+    });
+    return false;
+  }
+
+  return true;
 }
 
 const DELIVERY_STATUSES = ['Pending', 'Accepted', 'Started', 'OutForDelivery', 'Completed', 'Cancelled'];
@@ -822,6 +877,9 @@ async function createDeliveryPartner(req, res) {
     if (trimmedPassword && trimmedPassword.length < 4) {
       return res.status(400).json({ success: false, message: 'Password must be at least 4 characters.' });
     }
+    if (trimmedPassword && trimmedPassword.length > 100) {
+      return res.status(400).json({ success: false, message: 'Password must be 100 characters or fewer.' });
+    }
 
     const [dup] = await db.execute(
       'SELECT id FROM delivery_partners WHERE business_id = ? AND location_id = ? AND phone = ? LIMIT 1',
@@ -834,10 +892,10 @@ async function createDeliveryPartner(req, res) {
       });
     }
 
-    const passwordHash = trimmedPassword ? await bcrypt.hash(trimmedPassword, 10) : null;
+    const storedPassword = trimmedPassword ? encryptPartnerPassword(trimmedPassword) : null;
     const [ins] = await db.execute(
       'INSERT INTO delivery_partners (business_id, location_id, name, phone, password_hash, status) VALUES (?, ?, ?, ?, ?, ?)',
-      [businessId, locationId, trimmedName.substring(0, 150), trimmedPhone.substring(0, 30), passwordHash, statusVal]
+      [businessId, locationId, trimmedName.substring(0, 150), trimmedPhone.substring(0, 30), storedPassword, statusVal]
     );
     const [rows] = await db.execute('SELECT * FROM delivery_partners WHERE id = ? LIMIT 1', [ins.insertId]);
 
@@ -883,8 +941,11 @@ async function updateDeliveryPartner(req, res) {
     if (!nextPhone) {
       return res.status(400).json({ success: false, message: 'Phone number is required.' });
     }
-    if (trimmedPassword && trimmedPassword.length < 4) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 4 characters.' });
+    if (trimmedPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'To change the password, use Reset Password with admin password verification.',
+      });
     }
 
     const [dup] = await db.execute(
@@ -898,18 +959,10 @@ async function updateDeliveryPartner(req, res) {
       });
     }
 
-    if (trimmedPassword) {
-      const nextHash = await bcrypt.hash(trimmedPassword, 10);
-      await db.execute(
-        'UPDATE delivery_partners SET name = ?, phone = ?, password_hash = ?, status = ? WHERE id = ? AND business_id = ?',
-        [nextName.substring(0, 150), nextPhone.substring(0, 30), nextHash, nextStatus, id, businessId]
-      );
-    } else {
-      await db.execute(
-        'UPDATE delivery_partners SET name = ?, phone = ?, status = ? WHERE id = ? AND business_id = ?',
-        [nextName.substring(0, 150), nextPhone.substring(0, 30), nextStatus, id, businessId]
-      );
-    }
+    await db.execute(
+      'UPDATE delivery_partners SET name = ?, phone = ?, status = ? WHERE id = ? AND business_id = ?',
+      [nextName.substring(0, 150), nextPhone.substring(0, 30), nextStatus, id, businessId]
+    );
     const [updatedRows] = await db.execute('SELECT * FROM delivery_partners WHERE id = ? LIMIT 1', [id]);
     return res.status(200).json({
       success: true,
@@ -919,6 +972,122 @@ async function updateDeliveryPartner(req, res) {
   } catch (error) {
     console.error('updateDeliveryPartner error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update delivery partner.' });
+  }
+}
+
+async function viewDeliveryPartnerPassword(req, res) {
+  try {
+    const auth = await requireDeliveryStaff(req, res);
+    if (!auth) return;
+    const { businessId } = auth;
+    const id = parseInt(req.params.id, 10);
+    if (!id || isNaN(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid partner ID.' });
+    }
+
+    const verified = await verifyCurrentAdminPassword(req, res, businessId, req.body?.admin_password);
+    if (!verified) return;
+
+    const [rows] = await db.execute(
+      'SELECT id, password_hash FROM delivery_partners WHERE id = ? AND business_id = ? LIMIT 1',
+      [id, businessId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Delivery partner not found.' });
+    }
+
+    const partner = rows[0];
+    if (!partner.password_hash) {
+      return res.status(404).json({
+        success: false,
+        message: 'No login password has been set for this partner yet.',
+      });
+    }
+    if (!isEncryptedPassword(partner.password_hash)) {
+      return res.status(409).json({
+        success: false,
+        message: 'This password was stored as a legacy one-way hash. Use Reset Password to set a viewable password.',
+      });
+    }
+
+    let plainPassword = null;
+    try {
+      plainPassword = decryptPartnerPassword(partner.password_hash);
+    } catch {
+      plainPassword = null;
+    }
+    if (plainPassword === null) {
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to retrieve the stored password. Please use Reset Password to set a new one.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      password: plainPassword,
+    });
+  } catch (error) {
+    console.error('viewDeliveryPartnerPassword error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to retrieve partner password.' });
+  }
+}
+
+async function resetDeliveryPartnerPassword(req, res) {
+  try {
+    const auth = await requireDeliveryStaff(req, res);
+    if (!auth) return;
+    const { businessId } = auth;
+    const id = parseInt(req.params.id, 10);
+    if (!id || isNaN(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid partner ID.' });
+    }
+
+    const newPassword = String(req.body?.new_password ?? '').trim();
+    const confirmPassword = String(req.body?.confirm_password ?? '').trim();
+
+    if (!newPassword) {
+      return res.status(400).json({ success: false, message: 'New password is required.' });
+    }
+    if (newPassword.length < 4) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 4 characters.' });
+    }
+    if (newPassword.length > 100) {
+      return res.status(400).json({ success: false, message: 'New password must be 100 characters or fewer.' });
+    }
+    if (!confirmPassword) {
+      return res.status(400).json({ success: false, message: 'Please confirm the new password.' });
+    }
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({ success: false, message: 'New password and confirm password do not match.' });
+    }
+
+    const verified = await verifyCurrentAdminPassword(req, res, businessId, req.body?.admin_password);
+    if (!verified) return;
+
+    const [existingRows] = await db.execute(
+      'SELECT id FROM delivery_partners WHERE id = ? AND business_id = ? LIMIT 1',
+      [id, businessId]
+    );
+    if (existingRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Delivery partner not found.' });
+    }
+
+    const nextStored = encryptPartnerPassword(newPassword);
+    await db.execute(
+      'UPDATE delivery_partners SET password_hash = ? WHERE id = ? AND business_id = ?',
+      [nextStored, id, businessId]
+    );
+    const [updatedRows] = await db.execute('SELECT * FROM delivery_partners WHERE id = ? LIMIT 1', [id]);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Delivery partner password reset successfully.',
+      partner: formatPartnerRow(updatedRows[0]),
+    });
+  } catch (error) {
+    console.error('resetDeliveryPartnerPassword error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to reset partner password.' });
   }
 }
 
@@ -951,7 +1120,7 @@ async function toggleDeliveryPartnerStatus(req, res) {
     return res.status(200).json({
       success: true,
       message: `Delivery partner marked ${nextStatus}.`,
-      partner: updated[0],
+      partner: formatPartnerRow(updated[0]),
     });
   } catch (error) {
     console.error('toggleDeliveryPartnerStatus error:', error);
@@ -2240,7 +2409,7 @@ async function partnerLogin(req, res) {
       });
     }
 
-    const ok = await bcrypt.compare(password, partner.password_hash);
+    const ok = await verifyPartnerPassword(password, partner.password_hash);
     if (!ok) {
       return res.status(401).json({ success: false, message: 'Invalid phone number or password.' });
     }
@@ -2471,6 +2640,8 @@ module.exports = {
   getDeliveryPartners,
   createDeliveryPartner,
   updateDeliveryPartner,
+  viewDeliveryPartnerPassword,
+  resetDeliveryPartnerPassword,
   toggleDeliveryPartnerStatus,
   deleteDeliveryPartner,
   getAdminDeliveryConfig,

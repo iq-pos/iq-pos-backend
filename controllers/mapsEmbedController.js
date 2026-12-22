@@ -76,10 +76,13 @@ function renderMapPicker(req, res) {
     html, body { margin: 0; padding: 0; height: 100%; width: 100%; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; background: #f8fafc; overflow: hidden; }
     .app { display: flex; flex-direction: column; height: 100%; width: 100%; }
     .toolbar { padding: 10px 12px; background: #fff; border-bottom: 1px solid #e2e8f0; display: flex; gap: 8px; align-items: center; z-index: 5; }
-    .search-input { flex: 1; height: 40px; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 0 12px; font-size: 13.5px; color: #0f172a; outline: none; background: #f8fafc; }
-    .search-input:focus { border-color: #3db83a; background: #fff; }
-    .geo-btn { height: 40px; border: 1.5px solid #cbd5e1; background: #fff; color: #0f172a; border-radius: 10px; padding: 0 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-    .geo-btn:hover { background: #f1f5f9; }
+    .search-host { flex: 1; min-height: 40px; }
+    .geo-btn { height: 40px; border: 1.5px solid #3db83a; background: #f0fdf4; color: #15803d; border-radius: 10px; padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .geo-btn:hover { background: #dcfce7; }
+    .geo-btn:disabled { opacity: 0.65; cursor: not-allowed; }
+    .status-toast { position: absolute; left: 12px; right: 12px; bottom: 84px; padding: 8px 12px; border-radius: 10px; font-size: 12px; font-weight: 600; z-index: 6; display: none; }
+    .status-toast.ok { display: block; background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+    .status-toast.err { display: block; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
     #map { flex: 1; width: 100%; min-height: 200px; }
     .footer { background: #fff; border-top: 1px solid #e2e8f0; padding: 12px 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
     .meta { flex: 1; min-width: 180px; }
@@ -96,11 +99,12 @@ function renderMapPicker(req, res) {
 <body>
   <div class="app">
     <div class="toolbar">
-      <input id="searchBox" class="search-input" type="text" placeholder="${escapeHtmlAttr(searchPlaceholder)}" />
+      <div id="searchHost" class="search-host"></div>
       <button id="geoBtn" class="geo-btn" type="button">Use GPS</button>
     </div>
-    <div class="hint">Search or drag the pin to set the exact location</div>
+    <div class="hint">Search, tap Use GPS, or drag the pin</div>
     <div id="map"></div>
+    <div id="statusToast" class="status-toast"></div>
     <div class="footer">
       <div class="meta">
         <div id="addrText" class="addr">${hasInitial ? 'Loading address...' : 'Click or search on the map to pick a location'}</div>
@@ -120,7 +124,7 @@ function renderMapPicker(req, res) {
         place_id: null,
         formatted_address: ''
       };
-      var map, marker, geocoder;
+      var map, marker, geocoder, MarkerCtor;
       var hasInitial = ${hasInitial ? 'true' : 'false'};
       var initPos = { lat: ${initLat}, lng: ${initLng} };
 
@@ -173,7 +177,8 @@ function renderMapPicker(req, res) {
         state.longitude = lng;
         var pos = { lat: lat, lng: lng };
         if (!marker) {
-          marker = new google.maps.Marker({
+          var Mk = MarkerCtor || google.maps.Marker;
+          marker = new Mk({
             position: pos,
             map: map,
             draggable: true,
@@ -195,9 +200,23 @@ function renderMapPicker(req, res) {
         if (shouldGeocode) reverseGeocode(lat, lng);
       }
 
-      window.initIQPosPicker = function() {
-        geocoder = new google.maps.Geocoder();
-        map = new google.maps.Map(document.getElementById('map'), {
+      function showToast(msg, isErr) {
+        var el = document.getElementById('statusToast');
+        if (!el) return;
+        if (!msg) { el.className = 'status-toast'; el.textContent = ''; return; }
+        el.className = 'status-toast ' + (isErr ? 'err' : 'ok');
+        el.textContent = msg;
+      }
+
+      window.initIQPosPicker = async function() {
+        var mapsLib = google.maps.importLibrary ? await google.maps.importLibrary('maps') : { Map: google.maps.Map };
+        var markerLib = google.maps.importLibrary ? await google.maps.importLibrary('marker') : { Marker: google.maps.Marker };
+        var placesLib = google.maps.importLibrary ? await google.maps.importLibrary('places') : (google.maps.places || {});
+        var geoLib = google.maps.importLibrary ? await google.maps.importLibrary('geocoding') : { Geocoder: google.maps.Geocoder };
+
+        MarkerCtor = (markerLib && markerLib.Marker) || google.maps.Marker;
+        geocoder = geoLib && geoLib.Geocoder ? new geoLib.Geocoder() : null;
+        map = new mapsLib.Map(document.getElementById('map'), {
           center: initPos,
           zoom: ${initZoom},
           mapTypeControl: false,
@@ -210,32 +229,85 @@ function renderMapPicker(req, res) {
         }
 
         map.addListener('click', function(ev) {
+          showToast('');
           state.place_id = null;
           setPin(ev.latLng.lat(), ev.latLng.lng(), false, true);
         });
 
-        var input = document.getElementById('searchBox');
-        if (google.maps.places && google.maps.places.Autocomplete) {
-          var ac = new google.maps.places.Autocomplete(input, {
-            fields: ['geometry', 'formatted_address', 'place_id', 'name']
-          });
-          ac.bindTo('bounds', map);
-          ac.addListener('place_changed', function() {
-            var place = ac.getPlace();
-            if (!place.geometry || !place.geometry.location) return;
-            var loc = place.geometry.location;
-            state.place_id = place.place_id || null;
-            state.formatted_address = place.formatted_address || place.name || '';
-            setPin(loc.lat(), loc.lng(), true, false);
-          });
+        var host = document.getElementById('searchHost');
+        if (placesLib && placesLib.PlaceAutocompleteElement && host) {
+          var acEl = new placesLib.PlaceAutocompleteElement({});
+          acEl.style.width = '100%';
+          acEl.style.display = 'block';
+          acEl.style.colorScheme = 'light';
+          acEl.setAttribute('placeholder', ${JSON.stringify(searchPlaceholder)});
+          var onSelect = async function(ev) {
+            try {
+              var place = ev && ev.placePrediction ? ev.placePrediction.toPlace() : (ev && ev.place);
+              if (!place) return;
+              if (typeof place.fetchFields === 'function') {
+                await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'id'] });
+              }
+              if (!place.location) return;
+              var lat = typeof place.location.lat === 'function' ? place.location.lat() : Number(place.location.lat);
+              var lng = typeof place.location.lng === 'function' ? place.location.lng() : Number(place.location.lng);
+              if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+              showToast('');
+              state.place_id = place.id || null;
+              state.formatted_address = place.formattedAddress || place.displayName || '';
+              setPin(lat, lng, true, false);
+            } catch (e) {
+              showToast('Could not load selected place details.', true);
+            }
+          };
+          acEl.addEventListener('gmp-select', onSelect);
+          acEl.addEventListener('gmp-placeselect', onSelect);
+          host.appendChild(acEl);
         }
 
         document.getElementById('geoBtn').addEventListener('click', function() {
-          if (!navigator.geolocation) return;
-          navigator.geolocation.getCurrentPosition(function(pos) {
+          var btn = document.getElementById('geoBtn');
+          if (!navigator.geolocation) {
+            showToast('Geolocation is not supported on this device.', true);
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = 'Locating...';
+          showToast('');
+
+          var applyPos = function(pos) {
+            btn.disabled = false;
+            btn.textContent = 'Use GPS';
             state.place_id = null;
+            state.formatted_address = 'Current GPS location';
             setPin(pos.coords.latitude, pos.coords.longitude, true, true);
-          });
+            map.setZoom(17);
+            var acc = Math.round(pos.coords.accuracy || 0);
+            showToast(acc > 0 ? 'Current location detected (±' + acc + ' m).' : 'Current location detected.', false);
+          };
+
+          var handleErr = function(err) {
+            btn.disabled = false;
+            btn.textContent = 'Use GPS';
+            var msg = 'Unable to get current location.';
+            if (err && err.code === 1) msg = 'Location permission denied. Allow location access or tap the map.';
+            else if (err && err.code === 2) msg = 'Location unavailable. Check device Location Services.';
+            else if (err && err.code === 3) msg = 'GPS timed out. Try again or tap the map.';
+            showToast(msg, true);
+          };
+
+          navigator.geolocation.getCurrentPosition(
+            applyPos,
+            function(err) {
+              if (err && err.code === 1) return handleErr(err);
+              navigator.geolocation.getCurrentPosition(applyPos, handleErr, {
+                enableHighAccuracy: false,
+                timeout: 12000,
+                maximumAge: 60000
+              });
+            },
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+          );
         });
 
         document.getElementById('cancelBtn').addEventListener('click', function() {
@@ -257,7 +329,7 @@ function renderMapPicker(req, res) {
       };
     })();
   </script>
-  <script async defer src="https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&callback=initIQPosPicker"></script>
+  <script async defer src="https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&loading=async&callback=initIQPosPicker"></script>
 </body>
 </html>`;
 
@@ -309,6 +381,7 @@ function renderRouteViewer(req, res) {
   <script>
     (function() {
       var map, originMarker, destMarker, routeLine;
+      var mapsApiRefs = {};
       var pending = ${JSON.stringify(initialPayload).replace(/</g, '\\u003c')};
 
       function applyRoute(payload) {
@@ -327,13 +400,19 @@ function renderRouteViewer(req, res) {
         if (destMarker) destMarker.setMap(null);
         if (routeLine) routeLine.setMap(null);
 
-        originMarker = new google.maps.Marker({
+        var MarkerCtor = mapsApiRefs.Marker || google.maps.Marker;
+        var PolylineCtor = mapsApiRefs.Polyline || google.maps.Polyline;
+        var SymbolPathRef = mapsApiRefs.SymbolPath || google.maps.SymbolPath;
+        var LatLngBoundsCtor = mapsApiRefs.LatLngBounds || google.maps.LatLngBounds;
+        var encodingRef = mapsApiRefs.encoding || (google.maps.geometry && google.maps.geometry.encoding);
+
+        originMarker = new MarkerCtor({
           position: origin,
           map: map,
           title: payload.restaurantLabel || 'Restaurant',
           label: { text: 'R', color: '#ffffff', fontWeight: '700' },
           icon: {
-            path: google.maps.SymbolPath.CIRCLE,
+            path: SymbolPathRef.CIRCLE,
             scale: 13,
             fillColor: '#16a34a',
             fillOpacity: 1,
@@ -342,13 +421,13 @@ function renderRouteViewer(req, res) {
           }
         });
 
-        destMarker = new google.maps.Marker({
+        destMarker = new MarkerCtor({
           position: dest,
           map: map,
           title: payload.customerLabel || 'Customer',
           label: { text: 'C', color: '#ffffff', fontWeight: '700' },
           icon: {
-            path: google.maps.SymbolPath.CIRCLE,
+            path: SymbolPathRef.CIRCLE,
             scale: 13,
             fillColor: '#2563eb',
             fillOpacity: 1,
@@ -357,14 +436,14 @@ function renderRouteViewer(req, res) {
           }
         });
 
-        var bounds = new google.maps.LatLngBounds();
+        var bounds = new LatLngBoundsCtor();
         bounds.extend(origin);
         bounds.extend(dest);
 
         var path = [origin, dest];
-        if (payload.polyline && google.maps.geometry && google.maps.geometry.encoding) {
+        if (payload.polyline && encodingRef) {
           try {
-            var decoded = google.maps.geometry.encoding.decodePath(payload.polyline);
+            var decoded = encodingRef.decodePath(payload.polyline);
             if (decoded && decoded.length > 0) {
               path = decoded;
               decoded.forEach(function(pt) { bounds.extend(pt); });
@@ -372,7 +451,7 @@ function renderRouteViewer(req, res) {
           } catch (e) {}
         }
 
-        routeLine = new google.maps.Polyline({
+        routeLine = new PolylineCtor({
           path: path,
           geodesic: true,
           strokeColor: '#2563eb',
@@ -389,11 +468,25 @@ function renderRouteViewer(req, res) {
         applyRoute(payload);
       };
 
-      window.initIQPosRouteViewer = function() {
+      window.initIQPosRouteViewer = async function() {
+        var mapsLib = google.maps.importLibrary ? await google.maps.importLibrary('maps') : { Map: google.maps.Map, Polyline: google.maps.Polyline };
+        var markerLib = google.maps.importLibrary ? await google.maps.importLibrary('marker') : { Marker: google.maps.Marker };
+        var coreLib = google.maps.importLibrary ? await google.maps.importLibrary('core') : { LatLngBounds: google.maps.LatLngBounds, SymbolPath: google.maps.SymbolPath };
+        var geometryLib = google.maps.importLibrary ? await google.maps.importLibrary('geometry') : (google.maps.geometry || {});
+
+        mapsApiRefs = {
+          Marker: (markerLib && markerLib.Marker) || google.maps.Marker,
+          Polyline: (mapsLib && mapsLib.Polyline) || google.maps.Polyline,
+          SymbolPath: (coreLib && coreLib.SymbolPath) || google.maps.SymbolPath,
+          LatLngBounds: (coreLib && coreLib.LatLngBounds) || google.maps.LatLngBounds,
+          encoding: (geometryLib && geometryLib.encoding) || (google.maps.geometry && google.maps.geometry.encoding)
+        };
+
         var center = (Number.isFinite(pending.originLat) && Number.isFinite(pending.originLng))
           ? { lat: pending.originLat, lng: pending.originLng }
           : { lat: 13.0827, lng: 80.2707 };
-        map = new google.maps.Map(document.getElementById('map'), {
+        var MapCtor = (mapsLib && mapsLib.Map) || google.maps.Map;
+        map = new MapCtor(document.getElementById('map'), {
           center: center,
           zoom: 13,
           mapTypeControl: false,
@@ -404,7 +497,7 @@ function renderRouteViewer(req, res) {
       };
     })();
   </script>
-  <script async defer src="https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=geometry&callback=initIQPosRouteViewer"></script>
+  <script async defer src="https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=geometry&loading=async&callback=initIQPosRouteViewer"></script>
 </body>
 </html>`;
 
