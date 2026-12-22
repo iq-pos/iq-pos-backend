@@ -8,6 +8,7 @@ const {
   getLocationById,
   createLocation,
   updateLocation,
+  updateLocationCoordinates,
   updateLocationStatus,
   setDefaultLocation,
   deleteLocation,
@@ -19,6 +20,7 @@ router.get('/', getLocations);
 router.get('/:id', getLocationById);
 router.post('/', requireAuth, requireAdmin, createLocation);
 router.put('/:id', requireAuth, requireAdmin, updateLocation);
+router.patch('/:id/coordinates', requireAuth, requireAdmin, updateLocationCoordinates);
 router.patch('/:id/status', requireAuth, requireAdmin, updateLocationStatus);
 router.patch('/:id/default', requireAuth, requireAdmin, setDefaultLocation);
 router.delete('/:id', requireAuth, requireAdmin, deleteLocation);

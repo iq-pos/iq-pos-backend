@@ -1,8 +1,17 @@
 const path = require('path');
 const fs = require('fs');
+const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
+const {
+  parseOptionalCoordinates,
+  hasValidCoordinates,
+  parseCoordOrNull,
+  parseGoogleDurationSeconds,
+  formatDistanceMeters,
+  formatDurationSeconds,
+} = require('../utils/geoValidator');
 const { round2 } = require('../utils/couponValidator');
 const { computeOrderTotals, serializeAppliedCouponsJson } = require('../utils/couponValidator');
 const { computeRoundOff, getBusinessRoundOffSettings } = require('../utils/roundOffCalculator');
@@ -42,6 +51,25 @@ const {
 const stockService = require('../services/stockService');
 
 const CUSTOMER_JWT_SECRET = process.env.JWT_SECRET || 'iq_pos_smart_ordering_jwt_secret_key_2026';
+const PARTNER_JWT_SECRET =
+  process.env.DELIVERY_PARTNER_JWT_SECRET ||
+  `${process.env.JWT_SECRET || 'iq_pos_smart_ordering_jwt_secret_key_2026'}_delivery_partner`;
+
+function formatPartnerRow(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    business_id: row.business_id,
+    location_id: Number(row.location_id),
+    name: row.name,
+    phone: row.phone,
+    status: row.status || 'Active',
+    has_password: Boolean(row.password_hash && String(row.password_hash).length > 0),
+    last_login_at: row.last_login_at || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
 
 const DELIVERY_STATUSES = ['Pending', 'Accepted', 'Started', 'OutForDelivery', 'Completed', 'Cancelled'];
 const ACTIVE_POS_DELIVERY_STATUSES = ['Pending', 'Accepted', 'Started', 'OutForDelivery'];
@@ -341,6 +369,29 @@ function formatDeliveryOrder(row) {
     round_off_amount: round2(row.round_off_amount),
     grand_total: round2(row.grand_total),
     delivery_address: row.delivery_address || '',
+    delivery_latitude: parseCoordOrNull(
+      row.delivery_latitude != null ? row.delivery_latitude : row.customer_latitude
+    ),
+    delivery_longitude: parseCoordOrNull(
+      row.delivery_longitude != null ? row.delivery_longitude : row.customer_longitude
+    ),
+    route_distance_meters:
+      row.route_distance_meters != null ? Number(row.route_distance_meters) : null,
+    route_distance_text: formatDistanceMeters(row.route_distance_meters),
+    route_duration_seconds:
+      row.route_duration_seconds != null ? Number(row.route_duration_seconds) : null,
+    route_duration_text: formatDurationSeconds(row.route_duration_seconds),
+    restaurant_location:
+      row.restaurant_name !== undefined ||
+      row.restaurant_latitude !== undefined ||
+      row.restaurant_longitude !== undefined
+        ? {
+            name: row.restaurant_name || null,
+            formatted_address: row.restaurant_formatted_address || row.restaurant_address || null,
+            latitude: parseCoordOrNull(row.restaurant_latitude),
+            longitude: parseCoordOrNull(row.restaurant_longitude),
+          }
+        : null,
     notes: row.notes || null,
     payment_method: row.payment_method || 'Cash',
     payment_status: row.payment_status || 'Pending',
@@ -446,6 +497,13 @@ async function placeDeliveryOrder(req, res) {
     const cleanAddress = String(delivery_address || address || '').trim();
     if (!cleanAddress) {
       return res.status(400).json({ success: false, message: 'Delivery address is required.' });
+    }
+    const bodyCoords = parseOptionalCoordinates(req.body || {}, {
+      latKey: 'delivery_latitude',
+      lngKey: 'delivery_longitude',
+    });
+    if (bodyCoords.error) {
+      return res.status(400).json({ success: false, message: bodyCoords.error });
     }
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'At least one item is required to place a delivery order.' });
@@ -584,13 +642,28 @@ async function placeDeliveryOrder(req, res) {
       throwOnInsufficient: true,
     });
 
+    // Optional customer coordinate snapshot: never blocks ordering when absent.
+    let snapshotLat = bodyCoords.provided ? bodyCoords.latitude : null;
+    let snapshotLng = bodyCoords.provided ? bodyCoords.longitude : null;
+    if (!bodyCoords.provided) {
+      const [custLocRows] = await conn.execute(
+        'SELECT latitude, longitude FROM customers WHERE id = ? LIMIT 1',
+        [customer.id]
+      );
+      if (custLocRows.length > 0 && hasValidCoordinates(custLocRows[0].latitude, custLocRows[0].longitude)) {
+        snapshotLat = Number(custLocRows[0].latitude);
+        snapshotLng = Number(custLocRows[0].longitude);
+      }
+    }
+
     const [insRes] = await conn.execute(
       `INSERT INTO delivery_orders
         (order_number, business_id, location_id, customer_id, delivery_partner_id, main_order_id,
          order_items, subtotal, delivery_fee, tax_group_id, tax_group_name, tax_percentage, tax_amount,
-         tax_breakdown, discount_amount, round_off_amount, grand_total, delivery_address, notes,
+         tax_breakdown, discount_amount, round_off_amount, grand_total, delivery_address,
+         delivery_latitude, delivery_longitude, notes,
          payment_method, payment_status, delivery_status, stock_deducted, stock_restored, is_scheduled)
-       VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, 'Pending', 1, 0, 0)`,
+       VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 1, 0, 0)`,
       [
         orderNumber,
         businessId,
@@ -609,6 +682,8 @@ async function placeDeliveryOrder(req, res) {
         roundOffAmt,
         finalGrandTotal,
         cleanAddress,
+        snapshotLat,
+        snapshotLng,
         notesVal,
         paymentVal,
         initialPaymentStatus,
@@ -716,7 +791,7 @@ async function getDeliveryPartners(req, res) {
       success: true,
       business_id: businessId,
       location_id: locationId,
-      partners: rows,
+      partners: rows.map(formatPartnerRow),
     });
   } catch (error) {
     console.error('getDeliveryPartners error:', error);
@@ -732,9 +807,10 @@ async function createDeliveryPartner(req, res) {
     const locationId = await resolveDeliveryWriteLocation(req, res);
     if (!locationId) return;
 
-    const { name, phone, status } = req.body || {};
+    const { name, phone, status, password } = req.body || {};
     const trimmedName = String(name || '').trim();
     const trimmedPhone = String(phone || '').trim();
+    const trimmedPassword = password !== undefined && password !== null ? String(password).trim() : '';
     const statusVal = status === 'Inactive' ? 'Inactive' : 'Active';
 
     if (!trimmedName) {
@@ -742,6 +818,9 @@ async function createDeliveryPartner(req, res) {
     }
     if (!trimmedPhone) {
       return res.status(400).json({ success: false, message: 'Phone number is required.' });
+    }
+    if (trimmedPassword && trimmedPassword.length < 4) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 4 characters.' });
     }
 
     const [dup] = await db.execute(
@@ -755,16 +834,17 @@ async function createDeliveryPartner(req, res) {
       });
     }
 
+    const passwordHash = trimmedPassword ? await bcrypt.hash(trimmedPassword, 10) : null;
     const [ins] = await db.execute(
-      'INSERT INTO delivery_partners (business_id, location_id, name, phone, status) VALUES (?, ?, ?, ?, ?)',
-      [businessId, locationId, trimmedName.substring(0, 150), trimmedPhone.substring(0, 30), statusVal]
+      'INSERT INTO delivery_partners (business_id, location_id, name, phone, password_hash, status) VALUES (?, ?, ?, ?, ?, ?)',
+      [businessId, locationId, trimmedName.substring(0, 150), trimmedPhone.substring(0, 30), passwordHash, statusVal]
     );
     const [rows] = await db.execute('SELECT * FROM delivery_partners WHERE id = ? LIMIT 1', [ins.insertId]);
 
     return res.status(201).json({
       success: true,
       message: 'Delivery partner added successfully.',
-      partner: rows[0],
+      partner: formatPartnerRow(rows[0]),
     });
   } catch (error) {
     console.error('createDeliveryPartner error:', error);
@@ -791,16 +871,20 @@ async function updateDeliveryPartner(req, res) {
     }
     const existing = existingRows[0];
 
-    const { name, phone, status } = req.body || {};
+    const { name, phone, status, password } = req.body || {};
     const nextName = name !== undefined ? String(name || '').trim() : existing.name;
     const nextPhone = phone !== undefined ? String(phone || '').trim() : existing.phone;
     const nextStatus = status === 'Inactive' ? 'Inactive' : (status === 'Active' ? 'Active' : existing.status);
+    const trimmedPassword = password !== undefined && password !== null ? String(password).trim() : '';
 
     if (!nextName) {
       return res.status(400).json({ success: false, message: 'Partner name is required.' });
     }
     if (!nextPhone) {
       return res.status(400).json({ success: false, message: 'Phone number is required.' });
+    }
+    if (trimmedPassword && trimmedPassword.length < 4) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 4 characters.' });
     }
 
     const [dup] = await db.execute(
@@ -814,15 +898,23 @@ async function updateDeliveryPartner(req, res) {
       });
     }
 
-    await db.execute(
-      'UPDATE delivery_partners SET name = ?, phone = ?, status = ? WHERE id = ? AND business_id = ?',
-      [nextName.substring(0, 150), nextPhone.substring(0, 30), nextStatus, id, businessId]
-    );
+    if (trimmedPassword) {
+      const nextHash = await bcrypt.hash(trimmedPassword, 10);
+      await db.execute(
+        'UPDATE delivery_partners SET name = ?, phone = ?, password_hash = ?, status = ? WHERE id = ? AND business_id = ?',
+        [nextName.substring(0, 150), nextPhone.substring(0, 30), nextHash, nextStatus, id, businessId]
+      );
+    } else {
+      await db.execute(
+        'UPDATE delivery_partners SET name = ?, phone = ?, status = ? WHERE id = ? AND business_id = ?',
+        [nextName.substring(0, 150), nextPhone.substring(0, 30), nextStatus, id, businessId]
+      );
+    }
     const [updatedRows] = await db.execute('SELECT * FROM delivery_partners WHERE id = ? LIMIT 1', [id]);
     return res.status(200).json({
       success: true,
       message: 'Delivery partner updated successfully.',
-      partner: updatedRows[0],
+      partner: formatPartnerRow(updatedRows[0]),
     });
   } catch (error) {
     console.error('updateDeliveryPartner error:', error);
@@ -1267,10 +1359,15 @@ async function getPosDeliveryOrders(req, res) {
     let sql = `
       SELECT d.*,
              c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
-             dp.name AS partner_name, dp.phone AS partner_phone
+             c.latitude AS customer_latitude, c.longitude AS customer_longitude,
+             dp.name AS partner_name, dp.phone AS partner_phone,
+             l.name AS restaurant_name, l.address AS restaurant_address,
+             l.formatted_address AS restaurant_formatted_address,
+             l.latitude AS restaurant_latitude, l.longitude AS restaurant_longitude
         FROM delivery_orders d
         LEFT JOIN customers c ON c.id = d.customer_id
         LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
+        LEFT JOIN locations l ON l.id = d.location_id
        WHERE d.business_id = ?
          AND d.location_id = ?
          AND COALESCE(d.is_scheduled, 0) = 0
@@ -1311,10 +1408,15 @@ async function getDeliveryOrderById(req, res) {
     const [rows] = await db.execute(
       `SELECT d.*,
               c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
-              dp.name AS partner_name, dp.phone AS partner_phone
+              c.latitude AS customer_latitude, c.longitude AS customer_longitude,
+              dp.name AS partner_name, dp.phone AS partner_phone,
+              l.name AS restaurant_name, l.address AS restaurant_address,
+              l.formatted_address AS restaurant_formatted_address,
+              l.latitude AS restaurant_latitude, l.longitude AS restaurant_longitude
          FROM delivery_orders d
          LEFT JOIN customers c ON c.id = d.customer_id
          LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
+         LEFT JOIN locations l ON l.id = d.location_id
         WHERE d.id = ? AND d.business_id = ?
         LIMIT 1`,
       [id, businessId]
@@ -1866,6 +1968,500 @@ async function deleteDeliveryOrder(req, res) {
   }
 }
 
+/**
+ * GET /api/delivery/orders/:id/route
+ * Computes (and caches) driving route polyline, distance, and ETA between the
+ * branch's saved coordinates and the customer's delivery coordinates using
+ * Google Routes API (Compute Routes Essentials: TRAFFIC_UNAWARE + FieldMask).
+ */
+async function getDeliveryOrderRoute(req, res) {
+  try {
+    const auth = await requireDeliveryStaff(req, res);
+    if (!auth) return;
+    const { businessId } = auth;
+    const orderId = parseInt(req.params.id, 10);
+    if (!orderId || isNaN(orderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid delivery order ID.' });
+    }
+
+    const [rows] = await db.execute(
+      `SELECT d.id, d.order_number, d.business_id, d.location_id, d.delivery_address,
+              d.delivery_latitude, d.delivery_longitude,
+              d.route_distance_meters, d.route_duration_seconds, d.route_polyline, d.route_computed_at,
+              c.name AS customer_name, c.latitude AS customer_latitude, c.longitude AS customer_longitude,
+              l.name AS restaurant_name, l.address AS restaurant_address,
+              l.formatted_address AS restaurant_formatted_address,
+              l.latitude AS restaurant_latitude, l.longitude AS restaurant_longitude
+         FROM delivery_orders d
+         LEFT JOIN customers c ON c.id = d.customer_id
+         LEFT JOIN locations l ON l.id = d.location_id
+        WHERE d.id = ? AND d.business_id = ?
+        LIMIT 1`,
+      [orderId, businessId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Delivery order not found.' });
+    }
+    const row = rows[0];
+    if (req.locationScope === 'single' && req.locationId && Number(row.location_id) !== Number(req.locationId)) {
+      return res.status(403).json({ success: false, message: 'Order does not belong to this location.' });
+    }
+
+    const originLat = parseCoordOrNull(row.restaurant_latitude);
+    const originLng = parseCoordOrNull(row.restaurant_longitude);
+    if (!hasValidCoordinates(originLat, originLng)) {
+      return res.status(422).json({
+        success: false,
+        code: 'MISSING_BUSINESS_LOCATION',
+        message: 'Business location coordinates are not set. Go to Account -> Add Location to save your restaurant location.',
+      });
+    }
+
+    const destLat = parseCoordOrNull(
+      row.delivery_latitude != null ? row.delivery_latitude : row.customer_latitude
+    );
+    const destLng = parseCoordOrNull(
+      row.delivery_longitude != null ? row.delivery_longitude : row.customer_longitude
+    );
+    if (!hasValidCoordinates(destLat, destLng)) {
+      return res.status(422).json({
+        success: false,
+        code: 'MISSING_CUSTOMER_LOCATION',
+        message: 'Customer has not saved map coordinates for this delivery order.',
+        origin: {
+          latitude: originLat,
+          longitude: originLng,
+          label: row.restaurant_name || 'Restaurant',
+          address: row.restaurant_formatted_address || row.restaurant_address || null,
+        },
+      });
+    }
+
+    const forceRefresh = req.query?.refresh === 'true' || req.query?.refresh === '1';
+    const hasCache =
+      !forceRefresh &&
+      row.route_computed_at != null &&
+      row.route_distance_meters != null &&
+      row.route_duration_seconds != null &&
+      row.route_polyline;
+
+    let distanceMeters = hasCache ? Number(row.route_distance_meters) : null;
+    let durationSeconds = hasCache ? Number(row.route_duration_seconds) : null;
+    let polyline = hasCache ? String(row.route_polyline) : null;
+    let cached = hasCache;
+
+    if (!hasCache) {
+      const serverKey = String(process.env.GOOGLE_MAPS_SERVER_API_KEY || '').trim();
+      if (!serverKey) {
+        return res.status(503).json({
+          success: false,
+          code: 'ROUTES_API_KEY_MISSING',
+          message: 'GOOGLE_MAPS_SERVER_API_KEY is not configured on the backend server.',
+          origin: {
+            latitude: originLat,
+            longitude: originLng,
+            label: row.restaurant_name || 'Restaurant',
+            address: row.restaurant_formatted_address || row.restaurant_address || null,
+          },
+          destination: {
+            latitude: destLat,
+            longitude: destLng,
+            label: row.customer_name || 'Customer',
+            address: row.delivery_address || null,
+          },
+        });
+      }
+
+      const routeRes = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': serverKey,
+          'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline',
+        },
+        body: JSON.stringify({
+          origin: {
+            location: {
+              latLng: { latitude: originLat, longitude: originLng },
+            },
+          },
+          destination: {
+            location: {
+              latLng: { latitude: destLat, longitude: destLng },
+            },
+          },
+          travelMode: 'DRIVE',
+          routingPreference: 'TRAFFIC_UNAWARE',
+          computeAlternativeRoutes: false,
+          units: 'METRIC',
+        }),
+      });
+
+      if (!routeRes.ok) {
+        const errText = await routeRes.text().catch(() => '');
+        console.error('Routes API HTTP error:', routeRes.status, errText);
+        return res.status(502).json({
+          success: false,
+          code: 'ROUTES_API_ERROR',
+          message: 'Unable to calculate driving route from Google Routes API.',
+        });
+      }
+
+      const routeJson = await routeRes.json();
+      const firstRoute = Array.isArray(routeJson?.routes) ? routeJson.routes[0] : null;
+      if (!firstRoute) {
+        return res.status(404).json({
+          success: false,
+          code: 'ROUTE_NOT_FOUND',
+          message: 'No driving route was found between the restaurant and customer locations.',
+        });
+      }
+
+      distanceMeters = Number.isFinite(Number(firstRoute.distanceMeters))
+        ? Number(firstRoute.distanceMeters)
+        : 0;
+      durationSeconds = parseGoogleDurationSeconds(firstRoute.duration) ?? 0;
+      polyline = String(firstRoute.polyline?.encodedPolyline || '');
+
+      await db.execute(
+        `UPDATE delivery_orders
+            SET delivery_latitude = COALESCE(delivery_latitude, ?),
+                delivery_longitude = COALESCE(delivery_longitude, ?),
+                route_distance_meters = ?,
+                route_duration_seconds = ?,
+                route_polyline = ?,
+                route_computed_at = NOW()
+          WHERE id = ? AND business_id = ?`,
+        [destLat, destLng, distanceMeters, durationSeconds, polyline, orderId, businessId]
+      ).catch(() => {});
+    }
+
+    return res.status(200).json({
+      success: true,
+      order_id: Number(row.id),
+      order_number: row.order_number,
+      cached,
+      origin: {
+        latitude: originLat,
+        longitude: originLng,
+        label: row.restaurant_name || 'Restaurant',
+        address: row.restaurant_formatted_address || row.restaurant_address || null,
+      },
+      destination: {
+        latitude: destLat,
+        longitude: destLng,
+        label: row.customer_name || 'Customer',
+        address: row.delivery_address || null,
+      },
+      distance_meters: distanceMeters,
+      distance_text: formatDistanceMeters(distanceMeters),
+      duration_seconds: durationSeconds,
+      duration_text: formatDurationSeconds(durationSeconds),
+      polyline,
+    });
+  } catch (error) {
+    console.error('getDeliveryOrderRoute error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load delivery route.' });
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  DELIVERY PARTNER APP ENDPOINTS (Business/Location Scoped JWT)
+// ═══════════════════════════════════════════════════════════════════════════
+
+function requireDeliveryPartner(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const [scheme, token] = authHeader.split(' ');
+  if (scheme !== 'Bearer' || !token) {
+    return res.status(401).json({ success: false, message: 'Delivery partner authentication required.' });
+  }
+  try {
+    const payload = jwt.verify(token, PARTNER_JWT_SECRET);
+    if (
+      !payload ||
+      payload.role !== 'delivery_partner' ||
+      payload.type !== 'delivery_partner' ||
+      !payload.partner_id
+    ) {
+      return res.status(403).json({ success: false, message: 'Invalid delivery partner token.' });
+    }
+    if (req.businessId && String(payload.business_id).trim() !== String(req.businessId).trim()) {
+      return res.status(403).json({ success: false, message: 'Partner token does not match this business.' });
+    }
+    if (req.locationScope === 'single' && req.locationId && Number(payload.location_id) !== Number(req.locationId)) {
+      return res.status(403).json({ success: false, message: 'Partner token does not match this location.' });
+    }
+    req.deliveryPartner = payload;
+    return next();
+  } catch (_) {
+    return res.status(401).json({ success: false, message: 'Session expired or invalid. Please sign in again.' });
+  }
+}
+
+/**
+ * POST /api/delivery/partner/login
+ * Authenticates a delivery partner scoped to (business_id, location_id, phone).
+ */
+async function partnerLogin(req, res) {
+  try {
+    const businessId = await resolveDeliveryBusiness(req, res);
+    if (!businessId) return;
+    const locationId = await resolveDeliveryReadLocation(req, businessId);
+    if (!locationId) {
+      return res.status(400).json({ success: false, message: 'Location ID is required.' });
+    }
+
+    const phone = String(req.body?.phone || '').trim();
+    const password = String(req.body?.password || '').trim();
+    if (!phone || !password) {
+      return res.status(400).json({ success: false, message: 'Phone number and password are required.' });
+    }
+
+    const [rows] = await db.execute(
+      `SELECT dp.*, l.name AS location_name
+         FROM delivery_partners dp
+         LEFT JOIN locations l ON l.id = dp.location_id
+        WHERE dp.business_id = ? AND dp.location_id = ? AND dp.phone = ?
+        LIMIT 1`,
+      [businessId, locationId, phone]
+    );
+    if (rows.length === 0) {
+      return res.status(401).json({ success: false, message: 'Invalid phone number or password.' });
+    }
+    const partner = rows[0];
+    if (partner.status !== 'Active') {
+      return res.status(403).json({ success: false, message: 'Your delivery partner account is inactive.' });
+    }
+    if (!partner.password_hash) {
+      return res.status(401).json({
+        success: false,
+        message: 'No login password has been set for this partner. Please ask your admin to set one.',
+      });
+    }
+
+    const ok = await bcrypt.compare(password, partner.password_hash);
+    if (!ok) {
+      return res.status(401).json({ success: false, message: 'Invalid phone number or password.' });
+    }
+
+    await db.execute('UPDATE delivery_partners SET last_login_at = NOW() WHERE id = ?', [partner.id]).catch(() => {});
+
+    const token = jwt.sign(
+      {
+        partner_id: Number(partner.id),
+        business_id: String(partner.business_id),
+        location_id: Number(partner.location_id),
+        name: partner.name,
+        phone: partner.phone,
+        role: 'delivery_partner',
+        type: 'delivery_partner',
+      },
+      PARTNER_JWT_SECRET,
+      { expiresIn: '14d' }
+    );
+
+    return res.status(200).json({
+      success: true,
+      token,
+      partner: {
+        ...formatPartnerRow(partner),
+        location_name: partner.location_name || null,
+      },
+    });
+  } catch (error) {
+    console.error('partnerLogin error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to sign in.' });
+  }
+}
+
+/**
+ * GET /api/delivery/partner/orders
+ * Returns ONLY orders assigned to the authenticated delivery partner.
+ */
+async function getPartnerOrders(req, res) {
+  try {
+    const partner = req.deliveryPartner;
+    const includeCompleted = req.query?.include_completed === 'true' || req.query?.status === 'All';
+    const statuses = includeCompleted
+      ? DELIVERY_STATUSES.filter((s) => s !== 'Cancelled')
+      : ACTIVE_POS_DELIVERY_STATUSES;
+
+    const [rows] = await db.execute(
+      `SELECT d.*,
+              c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
+              c.latitude AS customer_latitude, c.longitude AS customer_longitude,
+              dp.name AS partner_name, dp.phone AS partner_phone
+         FROM delivery_orders d
+         LEFT JOIN customers c ON c.id = d.customer_id
+         LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
+        WHERE d.business_id = ?
+          AND d.location_id = ?
+          AND d.delivery_partner_id = ?
+          AND COALESCE(d.is_scheduled, 0) = 0
+          AND d.delivery_status IN (${statuses.map(() => '?').join(', ')})
+        ORDER BY d.created_at DESC, d.id DESC
+        LIMIT 200`,
+      [partner.business_id, partner.location_id, partner.partner_id, ...statuses]
+    );
+
+    return res.status(200).json({
+      success: true,
+      orders: rows.map(formatDeliveryOrder),
+    });
+  } catch (error) {
+    console.error('getPartnerOrders error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load assigned orders.' });
+  }
+}
+
+async function getPartnerOrderById(req, res) {
+  try {
+    const partner = req.deliveryPartner;
+    const id = parseInt(req.params.id, 10);
+    if (!id || isNaN(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid delivery order ID.' });
+    }
+    const [rows] = await db.execute(
+      `SELECT d.*,
+              c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
+              c.latitude AS customer_latitude, c.longitude AS customer_longitude,
+              dp.name AS partner_name, dp.phone AS partner_phone
+         FROM delivery_orders d
+         LEFT JOIN customers c ON c.id = d.customer_id
+         LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
+        WHERE d.id = ?
+          AND d.business_id = ?
+          AND d.location_id = ?
+          AND d.delivery_partner_id = ?
+        LIMIT 1`,
+      [id, partner.business_id, partner.location_id, partner.partner_id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Assigned order not found.' });
+    }
+    return res.status(200).json({
+      success: true,
+      order: formatDeliveryOrder(rows[0]),
+    });
+  } catch (error) {
+    console.error('getPartnerOrderById error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load order details.' });
+  }
+}
+
+async function updatePartnerOrderStatus(req, res) {
+  let conn;
+  try {
+    const partner = req.deliveryPartner;
+    const orderId = parseInt(req.params.id, 10);
+    const nextStatus = String(req.body?.delivery_status || '').trim();
+    if (!orderId || isNaN(orderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid delivery order ID.' });
+    }
+    if (!['Accepted', 'Started', 'OutForDelivery', 'Completed'].includes(nextStatus)) {
+      return res.status(400).json({ success: false, message: 'Unsupported delivery status transition.' });
+    }
+
+    conn = await db.getConnection();
+    await conn.beginTransaction();
+
+    const [rows] = await conn.execute(
+      `SELECT * FROM delivery_orders
+        WHERE id = ? AND business_id = ? AND location_id = ? AND delivery_partner_id = ?
+        LIMIT 1 FOR UPDATE`,
+      [orderId, partner.business_id, partner.location_id, partner.partner_id]
+    );
+    if (rows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: 'Assigned order not found.' });
+    }
+    const current = rows[0];
+    if (current.delivery_status === 'Completed' || current.delivery_status === 'Cancelled') {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Order is already ${current.delivery_status}.`,
+      });
+    }
+    const currRank = DELIVERY_STEP_RANK[current.delivery_status] ?? 0;
+    const nextRank = DELIVERY_STEP_RANK[nextStatus] ?? 0;
+    if (nextRank < currRank) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Cannot move delivery status backward from ${current.delivery_status} to ${nextStatus}.`,
+      });
+    }
+
+    const setClauses = ['delivery_status = ?'];
+    const params = [nextStatus];
+    if (nextStatus === 'Accepted' && !current.accepted_at) setClauses.push('accepted_at = NOW()');
+    if (nextStatus === 'Started') {
+      if (!current.accepted_at) setClauses.push('accepted_at = NOW()');
+      if (!current.started_at) setClauses.push('started_at = NOW()');
+    }
+    if (nextStatus === 'OutForDelivery') {
+      if (!current.accepted_at) setClauses.push('accepted_at = NOW()');
+      if (!current.started_at) setClauses.push('started_at = NOW()');
+      if (!current.out_for_delivery_at) setClauses.push('out_for_delivery_at = NOW()');
+    }
+    if (nextStatus === 'Completed') {
+      const promo = await promoteCompletedDeliveryOrderToMainOrders(conn, current, {
+        id: null,
+        username: `Partner: ${partner.name}`,
+      });
+      if (!current.accepted_at) setClauses.push('accepted_at = NOW()');
+      if (!current.started_at) setClauses.push('started_at = NOW()');
+      if (!current.out_for_delivery_at) setClauses.push('out_for_delivery_at = NOW()');
+      setClauses.push('completed_at = COALESCE(completed_at, NOW())');
+      setClauses.push("payment_status = 'Paid'");
+      setClauses.push('main_order_id = ?');
+      params.push(promo.mainOrderId);
+    }
+
+    params.push(orderId, partner.business_id);
+    await conn.execute(
+      `UPDATE delivery_orders SET ${setClauses.join(', ')} WHERE id = ? AND business_id = ?`,
+      params
+    );
+
+    const [updatedRows] = await conn.execute(
+      `SELECT d.*,
+              c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
+              c.latitude AS customer_latitude, c.longitude AS customer_longitude,
+              dp.name AS partner_name, dp.phone AS partner_phone
+         FROM delivery_orders d
+         LEFT JOIN customers c ON c.id = d.customer_id
+         LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
+        WHERE d.id = ? LIMIT 1`,
+      [orderId]
+    );
+    await conn.commit();
+    conn.release();
+    conn = null;
+
+    const updatedOrder = updatedRows[0];
+    if (nextStatus === 'Started' && updatedOrder) {
+      await createTicketForDeliveryOrder(updatedOrder);
+    } else if (nextStatus === 'OutForDelivery' || nextStatus === 'Completed') {
+      await closeTicketsForDeliveryOrder(orderId, partner.business_id, updatedOrder || current, { isVoided: false });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Order status updated to ${nextStatus}.`,
+      order: formatDeliveryOrder(updatedOrder),
+    });
+  } catch (error) {
+    if (conn) await conn.rollback().catch(() => {});
+    console.error('updatePartnerOrderStatus error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update order status.' });
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
 module.exports = {
   upload,
   handleDeliveryUploadError,
@@ -1888,7 +2484,13 @@ module.exports = {
   deleteDeliveryBanner,
   getPosDeliveryOrders,
   getDeliveryOrderById,
+  getDeliveryOrderRoute,
   assignDeliveryPartner,
   updateDeliveryOrderStatus,
   deleteDeliveryOrder,
+  requireDeliveryPartner,
+  partnerLogin,
+  getPartnerOrders,
+  getPartnerOrderById,
+  updatePartnerOrderStatus,
 };

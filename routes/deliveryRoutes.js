@@ -23,9 +23,15 @@ const {
   deleteDeliveryBanner,
   getPosDeliveryOrders,
   getDeliveryOrderById,
+  getDeliveryOrderRoute,
   assignDeliveryPartner,
   updateDeliveryOrderStatus,
   deleteDeliveryOrder,
+  requireDeliveryPartner,
+  partnerLogin,
+  getPartnerOrders,
+  getPartnerOrderById,
+  updatePartnerOrderStatus,
 } = require('../controllers/deliveryController');
 
 // Public customer storefront delivery config & banners
@@ -54,9 +60,16 @@ router.put('/admin/banners/:id', requireAuth, updateDeliveryBanner);
 router.patch('/admin/banners/:id/toggle', requireAuth, toggleDeliveryBanner);
 router.delete('/admin/banners/:id', requireAuth, deleteDeliveryBanner);
 
+// Delivery Partner App endpoints (business/location-scoped Partner JWT)
+router.post('/partner/login', partnerLogin);
+router.get('/partner/orders', requireDeliveryPartner, getPartnerOrders);
+router.get('/partner/orders/:id', requireDeliveryPartner, getPartnerOrderById);
+router.patch('/partner/orders/:id/status', requireDeliveryPartner, updatePartnerOrderStatus);
+
 // POS Delivery Order Management (no sockets)
 router.get('/orders', requireAuth, getPosDeliveryOrders);
 router.get('/orders/:id', requireAuth, getDeliveryOrderById);
+router.get('/orders/:id/route', requireAuth, getDeliveryOrderRoute);
 router.patch('/orders/:id/partner', requireAuth, assignDeliveryPartner);
 router.patch('/orders/:id/status', requireAuth, updateDeliveryOrderStatus);
 router.delete('/orders/:id', requireAuth, deleteDeliveryOrder);

@@ -579,6 +579,10 @@ async function ensureCustomerSchema() {
       await ensureColumn('customers', 'dob', 'DATE NULL');
       await ensureColumn('customers', 'email', 'VARCHAR(255) NULL');
       await ensureColumn('customers', 'address', 'TEXT NULL');
+      await ensureColumn('customers', 'latitude', 'DECIMAL(10, 7) NULL');
+      await ensureColumn('customers', 'longitude', 'DECIMAL(10, 7) NULL');
+      await ensureColumn('customers', 'place_id', 'VARCHAR(255) NULL');
+      await ensureColumn('customers', 'formatted_address', 'TEXT NULL');
       await ensureColumn('customers', 'credits', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
       await ensureColumn('customers', 'points', 'INT NOT NULL DEFAULT 0');
       await ensureColumn('customers', 'status', "ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active'");
@@ -3679,6 +3683,10 @@ async function ensureLocationSchema() {
       await ensureColumn('locations', 'state', 'VARCHAR(100) NULL');
       await ensureColumn('locations', 'postal_code', 'VARCHAR(30) NULL');
       await ensureColumn('locations', 'country', 'VARCHAR(100) NULL');
+      await ensureColumn('locations', 'latitude', 'DECIMAL(10, 7) NULL');
+      await ensureColumn('locations', 'longitude', 'DECIMAL(10, 7) NULL');
+      await ensureColumn('locations', 'place_id', 'VARCHAR(255) NULL');
+      await ensureColumn('locations', 'formatted_address', 'TEXT NULL');
       await ensureColumn('locations', 'timezone', "VARCHAR(64) NOT NULL DEFAULT 'UTC'");
       await ensureColumn('locations', 'is_default', 'TINYINT(1) NOT NULL DEFAULT 0');
       for (const [colName, colDef] of locLicenseModuleDefs) {
@@ -5027,7 +5035,9 @@ async function ensureDeliverySchema() {
       await ensureColumn('delivery_partners', 'location_id', 'INT NOT NULL');
       await ensureColumn('delivery_partners', 'name', 'VARCHAR(150) NOT NULL');
       await ensureColumn('delivery_partners', 'phone', 'VARCHAR(30) NOT NULL');
+      await ensureColumn('delivery_partners', 'password_hash', 'VARCHAR(255) NULL');
       await ensureColumn('delivery_partners', 'status', "ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active'");
+      await ensureColumn('delivery_partners', 'last_login_at', 'DATETIME NULL');
       await ensureUniqueIndex('delivery_partners', 'uq_dp_biz_loc_phone', 'business_id, location_id, phone');
       await ensureIndex('delivery_partners', 'idx_dp_biz_loc_status', 'business_id, location_id, status');
     }
@@ -5153,6 +5163,12 @@ async function ensureDeliverySchema() {
       await ensureColumn('delivery_orders', 'round_off_amount', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
       await ensureColumn('delivery_orders', 'grand_total', 'DECIMAL(10, 2) NOT NULL DEFAULT 0.00');
       await ensureColumn('delivery_orders', 'delivery_address', 'TEXT NOT NULL');
+      await ensureColumn('delivery_orders', 'delivery_latitude', 'DECIMAL(10, 7) NULL');
+      await ensureColumn('delivery_orders', 'delivery_longitude', 'DECIMAL(10, 7) NULL');
+      await ensureColumn('delivery_orders', 'route_distance_meters', 'INT NULL');
+      await ensureColumn('delivery_orders', 'route_duration_seconds', 'INT NULL');
+      await ensureColumn('delivery_orders', 'route_polyline', 'TEXT NULL');
+      await ensureColumn('delivery_orders', 'route_computed_at', 'DATETIME NULL');
       await ensureColumn('delivery_orders', 'notes', 'TEXT NULL');
       await ensureColumn('delivery_orders', 'payment_method', "VARCHAR(100) NOT NULL DEFAULT 'Cash'");
       await ensureColumn('delivery_orders', 'payment_status', "ENUM('Pending', 'Paid', 'Failed', 'Refunded') NOT NULL DEFAULT 'Pending'");

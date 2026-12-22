@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const { seedDefaultSettingsForLocation } = require('../config/ensureSchema');
 const { toDateString } = require('../utils/license');
+const { parseOptionalCoordinates, parseCoordOrNull } = require('../utils/geoValidator');
 const {
   LOCATION_SELECT_FIELDS,
   getDefaultLocationForBusiness,
@@ -33,6 +34,10 @@ function formatLocationRow(row, counts = {}) {
     state: row.state || null,
     postal_code: row.postal_code || null,
     country: row.country || null,
+    latitude: parseCoordOrNull(row.latitude),
+    longitude: parseCoordOrNull(row.longitude),
+    place_id: row.place_id || null,
+    formatted_address: row.formatted_address || null,
     timezone: row.timezone || 'UTC',
     is_default: Boolean(row.is_default),
     status: row.status || 'Active',
@@ -387,6 +392,12 @@ async function updateLocation(req, res) {
       await conn.execute('UPDATE locations SET is_default = 0 WHERE business_id = ? AND id <> ?', [businessId, locId]);
     }
 
+    const coords = parseOptionalCoordinates(body);
+    if (coords.error) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: coords.error });
+    }
+
     await conn.execute(
       `UPDATE locations
           SET location_code = ?,
@@ -400,6 +411,10 @@ async function updateLocation(req, res) {
               state = ?,
               postal_code = ?,
               country = ?,
+              latitude = ?,
+              longitude = ?,
+              place_id = ?,
+              formatted_address = ?,
               timezone = ?,
               is_default = ?,
               status = ?
@@ -416,6 +431,10 @@ async function updateLocation(req, res) {
         body.state !== undefined ? (String(body.state || '').trim() || null) : existing.state,
         body.postal_code !== undefined ? (String(body.postal_code || '').trim() || null) : existing.postal_code,
         body.country !== undefined ? (String(body.country || '').trim() || null) : existing.country,
+        coords.provided ? coords.latitude : existing.latitude,
+        coords.provided ? coords.longitude : existing.longitude,
+        coords.provided ? coords.placeId : existing.place_id,
+        coords.provided ? coords.formattedAddress : existing.formatted_address,
         body.timezone !== undefined ? (String(body.timezone || '').trim() || 'UTC') : existing.timezone,
         nextIsDefault,
         status,
@@ -640,11 +659,85 @@ async function deleteLocation(req, res) {
   }
 }
 
+/**
+ * PATCH /api/locations/:id/coordinates
+ * Updates saved Google Maps coordinates for a specific (business_id, location_id).
+ */
+async function updateLocationCoordinates(req, res) {
+  try {
+    const businessId = req.businessId;
+    const locId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(locId) || locId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid location ID.' });
+    }
+
+    const coords = parseOptionalCoordinates(req.body || {});
+    if (!coords.provided || coords.error) {
+      return res.status(400).json({
+        success: false,
+        message: coords.error || 'latitude and longitude are required.',
+      });
+    }
+
+    const [existingRows] = await db.execute(
+      `SELECT ${LOCATION_SELECT_FIELDS} FROM locations WHERE id = ? AND business_id = ? LIMIT 1`,
+      [locId, businessId]
+    );
+    if (existingRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Location not found.' });
+    }
+
+    await db.execute(
+      `UPDATE locations
+          SET latitude = ?,
+              longitude = ?,
+              place_id = ?,
+              formatted_address = ?
+        WHERE id = ? AND business_id = ?`,
+      [
+        coords.latitude,
+        coords.longitude,
+        coords.placeId,
+        coords.formattedAddress,
+        locId,
+        businessId,
+      ]
+    );
+
+    // Invalidate cached delivery routes for this branch since origin moved.
+    await db.execute(
+      `UPDATE delivery_orders
+          SET route_distance_meters = NULL,
+              route_duration_seconds = NULL,
+              route_polyline = NULL,
+              route_computed_at = NULL
+        WHERE business_id = ? AND location_id = ?`,
+      [businessId, locId]
+    ).catch(() => {});
+
+    const [updatedRows] = await db.execute(
+      `SELECT ${LOCATION_SELECT_FIELDS} FROM locations WHERE id = ? LIMIT 1`,
+      [locId]
+    );
+    const counts = await fetchLocationCounts(businessId);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Business location saved successfully.',
+      location: formatLocationRow(updatedRows[0], counts),
+    });
+  } catch (error) {
+    console.error('updateLocationCoordinates error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to save business location coordinates.' });
+  }
+}
+
 module.exports = {
   getLocations,
   getLocationById,
   createLocation,
   updateLocation,
+  updateLocationCoordinates,
   updateLocationStatus,
   setDefaultLocation,
   deleteLocation,

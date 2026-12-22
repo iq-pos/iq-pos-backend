@@ -19,6 +19,10 @@ const {
   extractRawLocationId,
   isAllLocationsToken,
 } = require('../utils/locationValidator');
+const {
+  parseOptionalCoordinates,
+  parseCoordOrNull,
+} = require('../utils/geoValidator');
 
 async function resolvePublicCustomerLocationId(req, businessId) {
   if (req?.locationScope === 'single' && req.locationId) return Number(req.locationId);
@@ -85,6 +89,10 @@ function formatCustomerProfile(row, fallbackBusinessId = null) {
     dob: row.dob ? String(row.dob).slice(0, 10) : null,
     email: row.email || null,
     address: row.address || null,
+    latitude: parseCoordOrNull(row.latitude),
+    longitude: parseCoordOrNull(row.longitude),
+    place_id: row.place_id || null,
+    formatted_address: row.formatted_address || null,
     credits: parseFloat(row.credits || 0),
     points: parseInt(row.points || 0, 10),
   };
@@ -268,6 +276,10 @@ async function registerCustomer(req, res) {
       return res.status(400).json({ success: false, message: emailNorm.error });
     }
     const addrNorm = normalizeOptionalAddress(address);
+    const coords = parseOptionalCoordinates(req.body || {});
+    if (coords.error) {
+      return res.status(400).json({ success: false, message: coords.error });
+    }
 
     const [result] = await db.execute(
       'INSERT INTO customers (name, phone, password_hash, dob, email, address, credits, status, business_id) VALUES (?, ?, ?, ?, ?, ?, 0.00, ?, ?)',
@@ -349,7 +361,7 @@ async function loginCustomer(req, res) {
     const registerWithPasswordVal = await getSettingValue(db, REGISTER_WITH_PASSWORD_KEY, 'false', businessId, pubLocId);
     const isPasswordRequired = isDeliveryChannel || registerWithPasswordVal === 'true' || registerWithPasswordVal === '1';
 
-    let selectSql = "SELECT id, name, phone, password_hash, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, business_id FROM customers WHERE phone = ?";
+    let selectSql = "SELECT id, name, phone, password_hash, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, place_id, formatted_address, credits, points, status, business_id FROM customers WHERE phone = ?";
     const selectParams = [trimmedPhone];
     if (businessId) {
       selectSql += ' AND (business_id = ? OR business_id IS NULL)';
@@ -452,6 +464,10 @@ async function loginCustomer(req, res) {
           dob: customer.dob,
           email: customer.email,
           address: customer.address,
+          latitude: customer.latitude,
+          longitude: customer.longitude,
+          place_id: customer.place_id,
+          formatted_address: customer.formatted_address,
           credits: customer.credits,
           points: customer.points,
           status: customer.status,
@@ -494,7 +510,7 @@ async function getCustomerMe(req, res) {
     }
 
     const [rows] = await db.execute(
-      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, created_at FROM customers WHERE id = ? LIMIT 1",
+      "SELECT id, business_id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, place_id, formatted_address, credits, points, status, created_at FROM customers WHERE id = ? LIMIT 1",
       [payload.id]
     );
 
@@ -554,6 +570,7 @@ async function getAllCustomers(req, res) {
     const [customers] = await db.execute(
       `SELECT c.id, c.business_id, c.name, c.phone,
               DATE_FORMAT(c.dob, '%Y-%m-%d') AS dob, c.email, c.address,
+              c.latitude, c.longitude, c.place_id, c.formatted_address,
               c.credits, c.points, c.status,
               (c.password_hash IS NOT NULL AND c.password_hash != '') AS has_password,
               c.created_at, c.updated_at 
@@ -640,6 +657,7 @@ async function lookupCustomerByPhone(req, res) {
     const [rows] = await db.execute(
       `SELECT c.id, c.business_id, c.name, c.phone,
               DATE_FORMAT(c.dob, '%Y-%m-%d') AS dob, c.email, c.address,
+              c.latitude, c.longitude, c.place_id, c.formatted_address,
               c.credits, c.points, c.status
          FROM customers c
         WHERE c.phone = ? AND c.business_id = ?
@@ -1118,6 +1136,10 @@ async function updateCustomerProfile(req, res) {
       return res.status(400).json({ success: false, message: emailNorm.error });
     }
     const addrNorm = normalizeOptionalAddress(address);
+    const coords = parseOptionalCoordinates(req.body || {});
+    if (coords.error) {
+      return res.status(400).json({ success: false, message: coords.error });
+    }
 
     // Check if phone number is already registered to another customer within this business
     let dupQuery = 'SELECT id FROM customers WHERE phone = ? AND id != ?';
@@ -1152,6 +1174,15 @@ async function updateCustomerProfile(req, res) {
       setClauses.push('address = ?');
       updateParams.push(addrNorm.value);
     }
+    if (coords.provided) {
+      setClauses.push('latitude = ?', 'longitude = ?', 'place_id = ?', 'formatted_address = ?');
+      updateParams.push(
+        coords.latitude,
+        coords.longitude,
+        coords.placeId,
+        coords.formattedAddress
+      );
+    }
     if (isStaffUser && status !== undefined && (status === 'Active' || status === 'Inactive')) {
       setClauses.push('status = ?');
       updateParams.push(status);
@@ -1166,7 +1197,7 @@ async function updateCustomerProfile(req, res) {
     await db.execute(updateQuery, updateParams);
 
     // Fetch updated record
-    let fetchQuery = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, credits, points, status, business_id, created_at, updated_at FROM customers WHERE id = ?";
+    let fetchQuery = "SELECT id, name, phone, DATE_FORMAT(dob, '%Y-%m-%d') AS dob, email, address, latitude, longitude, place_id, formatted_address, credits, points, status, business_id, created_at, updated_at FROM customers WHERE id = ?";
     const fetchParams = [customerId];
     if (businessId) {
       fetchQuery += ' AND (business_id = ? OR business_id IS NULL)';

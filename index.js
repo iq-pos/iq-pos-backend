@@ -155,6 +155,10 @@ const smartOrderRoutes = require('./routes/smartOrderRoutes');
 const categoryProductFilterRoutes = require('./routes/categoryProductFilterRoutes');
 const superAdminRoutes = require('./routes/superAdminRoutes');
 const appUpdateRoutes = require('./routes/appUpdateRoutes');
+const mapsEmbedRoutes = require('./routes/mapsEmbedRoutes');
+
+// Embedded Google Maps pages shared by IQ POS Flutter (Android & Windows WebViews)
+app.use('/maps', mapsEmbedRoutes);
 
 // Global attachUser for all /api endpoints to decode JWT if present
 app.use('/api', attachUser);
