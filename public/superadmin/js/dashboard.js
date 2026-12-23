@@ -415,6 +415,17 @@ document.addEventListener('DOMContentLoaded', () => {
       locked: false,
       defaultEnabled: true,
     },
+    {
+      key: 'module_food_delivery',
+      title: 'Food Delivery',
+      desc: 'Controls visibility of the Delivery option in the IQ POS application sidebar.',
+      icon: 'fa-motorcycle',
+      bg: 'rgba(249, 115, 22, 0.15)',
+      color: '#f97316',
+      border: 'rgba(249, 115, 22, 0.3)',
+      locked: false,
+      defaultEnabled: true,
+    },
   ];
 
   function renewalStatusClass(status) {
