@@ -99,6 +99,12 @@
       return null;
     }
 
+    if (typeof Session.isTokenExpired === 'function' && Session.isTokenExpired(session.token)) {
+      Session.clear();
+      location.replace('index.html');
+      return null;
+    }
+
     if (!session.user || session.user.role !== 'Admin') {
       Session.clear();
       location.replace('index.html?denied=1');
