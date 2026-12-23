@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const db = require('../config/db');
+const { normalizeSmartOrderingBaseUrl } = require('../utils/customerSettingsHelper');
 
 let _schemaReadyPromise = null;
 
@@ -37,7 +38,7 @@ async function ensureDynamicQrTable() {
  * Builds the customer Smart Ordering URL containing a dynamic session token.
  */
 function buildDynamicTableQrUrl(baseUrl, tableId, businessId, token, locationId = null) {
-  const cleanBase = String(baseUrl || 'https://iq-smart-ordering.vercel.app').replace(/\/+$/, '');
+  const cleanBase = normalizeSmartOrderingBaseUrl(baseUrl);
   const params = new URLSearchParams();
   params.set('tableId', String(tableId));
   if (businessId) {

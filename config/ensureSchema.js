@@ -507,8 +507,26 @@ async function ensureCustomerSchema() {
 
       await db.query(`
         INSERT INTO settings (setting_key, setting_value) 
-        VALUES ('smart_ordering_base_url', 'https://iq-smart-ordering.vercel.app') 
+        VALUES ('smart_ordering_base_url', 'https://iq-smart-order.vercel.app') 
         ON DUPLICATE KEY UPDATE setting_key = setting_key
+      `);
+
+      await db.query(`
+        UPDATE settings
+           SET setting_value = 'https://iq-smart-order.vercel.app'
+         WHERE setting_key = 'smart_ordering_base_url'
+           AND (
+             TRIM(TRAILING '/' FROM LOWER(TRIM(setting_value))) IN (
+               'https://iq-smart-ordering.vercel.app',
+               'http://iq-smart-ordering.vercel.app',
+               'https://admin.iqpos.in',
+               'http://admin.iqpos.in',
+               'http://localhost:5000',
+               'http://127.0.0.1:5000',
+               'http://192.168.1.6:5173'
+             )
+             OR TRIM(COALESCE(setting_value, '')) = ''
+           )
       `);
 
       // Delivery / Smart Ordering module toggle — OFF by default so pure-POS
@@ -4712,7 +4730,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
 
   const kvDefaults = [
     ['register_with_password', 'false', 0],
-    ['smart_ordering_base_url', 'https://iq-smart-ordering.vercel.app', 0],
+    ['smart_ordering_base_url', 'https://iq-smart-order.vercel.app', 0],
     ['enable_delivery_module', 'false', 0],
     ['show_product_images', 'true', 0],
     ['customer_credits_enabled', 'true', 0],

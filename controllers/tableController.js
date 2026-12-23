@@ -7,6 +7,10 @@ const {
 } = require('../services/dynamicQrService');
 const { getBusinessQrOrderType } = require('../utils/qrOrderTypeHelper');
 const {
+  DEFAULT_SMART_ORDERING_BASE_URL,
+  normalizeSmartOrderingBaseUrl,
+} = require('../utils/customerSettingsHelper');
+const {
   extractRawLocationId,
   isAllLocationsToken,
   buildLocationFilterSql,
@@ -22,7 +26,7 @@ async function getBaseSmartOrderingUrl(businessId, locationId = null) {
         ['smart_ordering_base_url', businessId, Number(locationId)]
       );
       if (locRows.length > 0 && locRows[0].setting_value) {
-        return locRows[0].setting_value.replace(/\/+$/, '');
+        return normalizeSmartOrderingBaseUrl(locRows[0].setting_value);
       }
     }
     const [rows] = await db.execute(
@@ -30,10 +34,10 @@ async function getBaseSmartOrderingUrl(businessId, locationId = null) {
       ['smart_ordering_base_url', businessId]
     );
     if (rows.length > 0 && rows[0].setting_value) {
-      return rows[0].setting_value.replace(/\/+$/, '');
+      return normalizeSmartOrderingBaseUrl(rows[0].setting_value);
     }
   } catch (_) { }
-  return 'https://iq-smart-ordering.vercel.app';
+  return DEFAULT_SMART_ORDERING_BASE_URL;
 }
 
 /** Helper to construct Table QR URL with tableId, business_id, and location_id */
@@ -450,8 +454,8 @@ async function createDynamicTableQR(req, res) {
 
     let baseUrl = await getBaseSmartOrderingUrl(businessId, table.location_id || null);
     const bodyBaseUrl = typeof req.body?.base_url === 'string' ? req.body.base_url.trim().replace(/\/+$/, '') : '';
-    if ((!baseUrl || baseUrl === 'https://iq-smart-ordering.vercel.app') && /^https?:\/\//i.test(bodyBaseUrl)) {
-      baseUrl = bodyBaseUrl;
+    if ((!baseUrl || baseUrl === DEFAULT_SMART_ORDERING_BASE_URL) && /^https?:\/\//i.test(bodyBaseUrl)) {
+      baseUrl = normalizeSmartOrderingBaseUrl(bodyBaseUrl);
     }
 
     const qrTargetUrl = buildDynamicTableQrUrl(baseUrl, table.id, businessId, tokenRecord.token, table.location_id || null);

@@ -7,6 +7,10 @@ const {
 } = require('../utils/businessValidator');
 const { validateDynamicQrToken } = require('../services/dynamicQrService');
 const {
+  DEFAULT_SMART_ORDERING_BASE_URL,
+  normalizeSmartOrderingBaseUrl,
+} = require('../utils/customerSettingsHelper');
+const {
   fetchTaxesForBusiness,
   fetchTaxGroupsForBusiness,
   getBusinessTaxConfig,
@@ -374,15 +378,17 @@ async function getSmartOrderQR(req, res) {
           "SELECT setting_value FROM settings WHERE setting_key = 'smart_ordering_base_url' AND business_id = ? LIMIT 1",
           [businessId]
         );
-    let baseUrl = 'https://iq-smart-ordering.vercel.app';
+    let baseUrl = DEFAULT_SMART_ORDERING_BASE_URL;
     if (settingRows.length > 0 && settingRows[0].setting_value) {
-      baseUrl = settingRows[0].setting_value.trim().replace(/\/+$/, '');
+      baseUrl = normalizeSmartOrderingBaseUrl(settingRows[0].setting_value);
     }
 
     const bizParam = `&business_id=${encodeURIComponent(businessId)}` + (resolvedLocId ? `&location_id=${resolvedLocId}` : '');
-    const targetUrl = isTakeaway
-      ? `${baseUrl}/?takeaway${bizParam}`
-      : `${baseUrl}/?signup${bizParam}`;
+    const rawMode = String(req.query?.mode || '').trim().toLowerCase();
+    const isDeliveryMode = rawMode === 'delivery';
+    const targetUrl = isDeliveryMode
+      ? `${baseUrl}/?delivery=${bizParam}`
+      : (isTakeaway ? `${baseUrl}/?takeaway${bizParam}` : `${baseUrl}/?signup${bizParam}`);
 
     // Fetch company name dynamically for this specific business ID
     let businessName = 'Smart Ordering';
@@ -422,7 +428,7 @@ async function getSmartOrderQR(req, res) {
 
     return res.status(200).json({
       success: true,
-      mode: isTakeaway ? 'Takeaway' : 'Sign Up',
+      mode: isDeliveryMode ? 'Delivery' : (isTakeaway ? 'Takeaway' : 'Sign Up'),
       business_id: businessId,
       business_name: businessName,
       target_url: targetUrl,

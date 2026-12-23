@@ -28,6 +28,7 @@ const {
   REGISTER_WITH_PASSWORD_KEY,
   PHONE_ONLY_KEY,
   ENABLE_DELIVERY_MODULE_KEY,
+  normalizeSmartOrderingBaseUrl,
   CUSTOMER_SETTING_DEFAULTS,
   parseBooleanSetting,
   formatBooleanSetting,
@@ -600,9 +601,7 @@ async function syncSettings(req, res) {
     const roundOffValue = settingsObj.round_off_value || '0.05';
 
     const rawBaseUrl = settingsObj.smart_ordering_base_url;
-    const baseUrl = rawBaseUrl && String(rawBaseUrl).trim()
-      ? String(rawBaseUrl).trim().replace(/\/+$/, '')
-      : 'https://iq-smart-ordering.vercel.app';
+    const baseUrl = normalizeSmartOrderingBaseUrl(rawBaseUrl);
 
     const formattedTables = tables.map((t) => {
       const bizParam = `&business_id=${encodeURIComponent(businessId)}`;

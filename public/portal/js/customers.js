@@ -34,7 +34,7 @@
 
   function updateSignupUrl(baseUrl) {
     if (!signupUrlInput) return;
-    var base = (baseUrl || 'https://iq-smart-ordering.vercel.app').replace(/\/+$/, '');
+    var base = (baseUrl || 'https://iq-smart-order.vercel.app').replace(/\/+$/, '');
     var bizParam = user.business_id ? '&business_id=' + encodeURIComponent(user.business_id) : '';
     signupUrlInput.value = base + '/?signup' + bizParam;
   }
@@ -81,7 +81,7 @@
         var isDeliveryEnabled = settings.enable_delivery_module === 'true' || settings.enable_delivery_module === '1';
         togglePasswordEl.checked = isPassReq;
         toggleDeliveryModuleEl.checked = isDeliveryEnabled;
-        baseUrlInput.value = settings.smart_ordering_base_url || 'https://iq-smart-ordering.vercel.app';
+        baseUrlInput.value = settings.smart_ordering_base_url || 'https://iq-smart-order.vercel.app';
         updateSettingBadge(isPassReq);
         updateSignupUrl(baseUrlInput.value);
       })
@@ -94,7 +94,7 @@
     saveSettingsBtn.disabled = true;
     var isPassReq = togglePasswordEl.checked ? 'true' : 'false';
     var isDeliveryEnabled = toggleDeliveryModuleEl.checked ? 'true' : 'false';
-    var baseUrl = (baseUrlInput.value || '').trim() || 'https://iq-smart-ordering.vercel.app';
+    var baseUrl = (baseUrlInput.value || '').trim() || 'https://iq-smart-order.vercel.app';
 
     Promise.all([
       Api.post('/api/settings', { setting_key: 'register_with_password', setting_value: isPassReq }),

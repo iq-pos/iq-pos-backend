@@ -25,7 +25,7 @@
       openUrlBtn.href = '#';
       return '';
     }
-    var url = window.location.origin + '/?delivery&business_id=' + encodeURIComponent(bizId) + '&location_id=' + encodeURIComponent(locId);
+    var url = 'https://iq-smart-order.vercel.app/?delivery=&business_id=' + encodeURIComponent(bizId) + '&location_id=' + encodeURIComponent(locId);
     urlText.textContent = url;
     openUrlBtn.href = url;
     return url;

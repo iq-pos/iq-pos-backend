@@ -15,6 +15,33 @@ const GUEST_LOGIN_ENABLED_KEY = 'smart_order_guest_login_enabled';
 
 const BUSINESS_SCOPED_SETTING_KEYS = new Set([GUEST_LOGIN_ENABLED_KEY]);
 
+const DEFAULT_SMART_ORDERING_BASE_URL = 'https://iq-smart-order.vercel.app';
+
+const LEGACY_SMART_ORDERING_HOSTS = new Set([
+  'iq-smart-ordering.vercel.app',
+  'admin.iqpos.in',
+  'localhost',
+  '127.0.0.1',
+  '192.168.1.6',
+]);
+
+function normalizeSmartOrderingBaseUrl(rawUrl) {
+  const trimmed = rawUrl !== undefined && rawUrl !== null
+    ? String(rawUrl).trim().replace(/\/+$/, '')
+    : '';
+  if (!trimmed) return DEFAULT_SMART_ORDERING_BASE_URL;
+  try {
+    const parsed = new URL(trimmed);
+    const host = String(parsed.hostname || '').toLowerCase();
+    if (LEGACY_SMART_ORDERING_HOSTS.has(host)) {
+      return DEFAULT_SMART_ORDERING_BASE_URL;
+    }
+    return trimmed;
+  } catch {
+    return DEFAULT_SMART_ORDERING_BASE_URL;
+  }
+}
+
 const CUSTOMER_SETTING_DEFAULTS = Object.freeze({
   [REGISTER_WITH_PASSWORD_KEY]: false,
   [ENABLE_DELIVERY_MODULE_KEY]: false,
@@ -79,9 +106,7 @@ function normalizeCustomerSettings(rawSettings = {}) {
   const customerPointsEnabled = parseBooleanSetting(rawSettings[CUSTOMER_POINTS_ENABLED_KEY], true);
   const guestLoginEnabled = parseBooleanSetting(rawSettings[GUEST_LOGIN_ENABLED_KEY], true);
   const rawBaseUrl = rawSettings[SMART_ORDERING_BASE_URL_KEY];
-  const smartOrderingBaseUrl = rawBaseUrl && String(rawBaseUrl).trim()
-    ? String(rawBaseUrl).trim()
-    : 'https://iq-smart-ordering.vercel.app';
+  const smartOrderingBaseUrl = normalizeSmartOrderingBaseUrl(rawBaseUrl);
 
   return {
     register_with_password: registerWithPassword,
@@ -165,7 +190,7 @@ async function getBusinessCustomerSettings(db, businessId = null, locationId = n
   const raw = {};
   for (const key of CUSTOMER_SETTING_KEYS) {
     const fallback = key === SMART_ORDERING_BASE_URL_KEY
-      ? 'https://iq-smart-ordering.vercel.app'
+      ? DEFAULT_SMART_ORDERING_BASE_URL
       : (
         key === CUSTOMER_CREDITS_ENABLED_KEY ||
         key === CUSTOMER_POINTS_ENABLED_KEY ||
@@ -179,6 +204,8 @@ async function getBusinessCustomerSettings(db, businessId = null, locationId = n
 }
 
 module.exports = {
+  DEFAULT_SMART_ORDERING_BASE_URL,
+  normalizeSmartOrderingBaseUrl,
   REGISTER_WITH_PASSWORD_KEY,
   PHONE_ONLY_KEY,
   ENABLE_DELIVERY_MODULE_KEY,
