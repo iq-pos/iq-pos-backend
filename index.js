@@ -32,6 +32,7 @@ const locationRoutes = require('./routes/locationRoutes');
 const {
   ensureDashboardSchema,
   ensureTerminalPortalSchema,
+  ensureTerminalDevicePairingSchema,
   ensureLicenseSchema,
   ensureKitchenDeltaSchema,
   ensureKitchenTicketsSchema,
@@ -178,6 +179,7 @@ app.use('/api', attachUser);
 // Public / Platform routes (no business_id requirement)
 app.use('/api/auth', authRoutes);
 app.use('/api/superadmin', superAdminRoutes);
+app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/app-update', appUpdateRoutes);
 
 // Business Location Management Routes (requires valid business_id)
@@ -356,6 +358,7 @@ server.listen(PORT, async () => {
   await ensureOfflinePosSchema();
   await ensureTransactionsSchema();
   await ensureLocationSchema();
+  await ensureTerminalDevicePairingSchema();
   await ensureCentralStocksSchema();
   await ensureOfflinePosIndexes();
   await ensureUnusedColumnsCleanup();

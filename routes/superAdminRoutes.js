@@ -20,6 +20,12 @@ const {
   handleOAuthCallback,
   testEmailConfig,
 } = require('../controllers/emailSenderController');
+const {
+  getTerminalBusinesses,
+  getBusinessTerminals,
+  approveTerminal,
+  rejectTerminal,
+} = require('../controllers/superAdminTerminalController');
 
 // Public routes
 router.post('/register', registerSuperAdmin);
@@ -44,6 +50,12 @@ router.get('/email-settings', requireSuperAdmin, getAllEmailConfigs);
 router.get('/email-settings/:business_id', requireSuperAdmin, getEmailConfig);
 router.post('/email-settings', requireSuperAdmin, saveEmailConfig);
 router.post('/email-settings/test', requireSuperAdmin, testEmailConfig);
+
+// Terminal Device Pairing & Approval management
+router.get('/terminals/businesses', requireSuperAdmin, getTerminalBusinesses);
+router.get('/terminals/:business_id', requireSuperAdmin, getBusinessTerminals);
+router.post('/terminals/:id/approve', requireSuperAdmin, approveTerminal);
+router.post('/terminals/:id/reject', requireSuperAdmin, rejectTerminal);
 
 module.exports = router;
 

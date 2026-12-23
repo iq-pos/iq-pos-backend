@@ -229,17 +229,26 @@ async function ensureTerminalPortalSchema() {
           business_id   CHAR(3)      NOT NULL,
           terminal_name VARCHAR(100) NOT NULL,
           terminal_code VARCHAR(50)  NOT NULL,
-          terminal_type ENUM('Primary','Sub')     NOT NULL DEFAULT 'Sub',
-          status        ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-          created_by    INT NULL,
-          created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          terminal_type   ENUM('Primary','Sub')     NOT NULL DEFAULT 'Sub',
+          status          ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+          device_id       VARCHAR(191) NULL,
+          device_name     VARCHAR(191) NULL,
+          pairing_status  ENUM('Unpaired','Paired') NOT NULL DEFAULT 'Unpaired',
+          approval_status ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved',
+          paired_at       DATETIME NULL,
+          approved_at     DATETIME NULL,
+          approved_by     INT NULL,
+          created_by      INT NULL,
+          created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                           ON UPDATE CURRENT_TIMESTAMP,
-          primary_guard CHAR(3) GENERATED ALWAYS AS
+          primary_guard   CHAR(3) GENERATED ALWAYS AS
                           (IF(terminal_type = 'Primary', business_id, NULL)) STORED,
           UNIQUE KEY uq_terminals_business_code (business_id, terminal_code),
           UNIQUE KEY uq_terminals_single_primary (primary_guard),
-          KEY idx_terminals_business (business_id)
+          KEY idx_terminals_business (business_id),
+          KEY idx_terminals_biz_approval (business_id, approval_status),
+          KEY idx_terminals_biz_device (business_id, device_id)
         )
       `);
       console.log('🛠️  Created table terminals');
@@ -5423,11 +5432,39 @@ async function ensureUnusedColumnsCleanup() {
   }
 }
 
+async function ensureTerminalDevicePairingSchema() {
+  try {
+    if (!(await tableExists('terminals'))) {
+      return;
+    }
+    await ensureColumn('terminals', 'device_id', 'VARCHAR(191) NULL');
+    await ensureColumn('terminals', 'device_name', 'VARCHAR(191) NULL');
+    await ensureColumn(
+      'terminals',
+      'pairing_status',
+      "ENUM('Unpaired','Paired') NOT NULL DEFAULT 'Unpaired'"
+    );
+    await ensureColumn(
+      'terminals',
+      'approval_status',
+      "ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved'"
+    );
+    await ensureColumn('terminals', 'paired_at', 'DATETIME NULL');
+    await ensureColumn('terminals', 'approved_at', 'DATETIME NULL');
+    await ensureColumn('terminals', 'approved_by', 'INT NULL');
+    await ensureIndex('terminals', 'idx_terminals_biz_approval', 'business_id, approval_status');
+    await ensureIndex('terminals', 'idx_terminals_biz_device', 'business_id, device_id');
+  } catch (error) {
+    console.error('⚠️  ensureTerminalDevicePairingSchema failed:', error.message);
+  }
+}
+
 module.exports = {
   ensureColumn,
   ensureIndex,
   ensureDashboardSchema,
   ensureTerminalPortalSchema,
+  ensureTerminalDevicePairingSchema,
   ensureLicenseSchema,
   ensureKitchenDeltaSchema,
   ensureKitchenTicketsSchema,

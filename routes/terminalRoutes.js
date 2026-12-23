@@ -7,6 +7,8 @@ const {
   updateTerminalStatus,
   updateTerminalPrintReceipt,
   deleteTerminal,
+  checkDevice,
+  pairDevice,
 } = require('../controllers/terminalController');
 const { requireAuth } = require('../middleware/requireAuth');
 const { requireAdmin } = require('../middleware/requireAdmin');
@@ -18,6 +20,10 @@ router.use(requireAuth);
 // Readable by any signed-in user — the POS and Mobile POS both need this list
 // to render their terminal selection screen.
 router.get('/', getTerminals);
+
+// Device pairing & approval validation (accessible to any signed-in POS user).
+router.post('/check-device', checkDevice);
+router.post('/pair-device', pairDevice);
 
 // Managing terminals is an owner-level action.
 router.post('/', requireAdmin, addTerminal);
