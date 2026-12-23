@@ -36,10 +36,14 @@
     showNotice('That account cannot open the Admin Panel. Sign in as an administrator.');
   }
 
-  // Already signed in — skip the form.
+  // Already signed in with a non-expired Admin token — skip the form.
   var existing = Session.read();
   if (existing && existing.token && existing.user && existing.user.role === 'Admin') {
-    location.replace('dashboard.html');
+    if (typeof Session.isTokenExpired === 'function' && Session.isTokenExpired(existing.token)) {
+      Session.clear();
+    } else {
+      location.replace('dashboard.html');
+    }
   }
 
   form.addEventListener('submit', function (event) {

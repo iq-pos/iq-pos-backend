@@ -123,6 +123,18 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 // server-side rendering or session state here, only static assets.
 app.use('/portal', express.static(path.join(__dirname, 'public', 'portal')));
 
+app.get('/portal/login', (req, res) => {
+  res.redirect('/portal/');
+});
+
+app.get('/portal/login.html', (req, res) => {
+  res.redirect('/portal/');
+});
+
+app.get('/portal/dashboard', (req, res) => {
+  res.redirect('/portal/dashboard.html');
+});
+
 // Super Admin Portal static assets & HTML views
 app.use('/superadmin', express.static(path.join(__dirname, 'public', 'superadmin')));
 
@@ -225,9 +237,19 @@ const reportUpload = multer({
 });
 app.post('/api/reports/send-email', requireBusinessId, requireLocationId, reportUpload.single('file'), sendReportEmail);
 
-// ── Health check ─────────────────────────────────────
+// ── Root & Health check ──────────────────────────────
+// Open Admin Panel at root (login.js / layout.js handles redirecting to
+// login vs dashboard based on the stored Admin session).
 app.get('/', (req, res) => {
-  res.json({ message: '🚀 POS Flutter Backend is running', status: 'OK' });
+  res.redirect('/portal/');
+});
+
+app.get('/login', (req, res) => {
+  res.redirect('/portal/');
+});
+
+app.get('/dashboard', (req, res) => {
+  res.redirect('/portal/dashboard.html');
 });
 
 app.get('/api/health', (req, res) => {

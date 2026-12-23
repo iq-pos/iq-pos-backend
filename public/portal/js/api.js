@@ -42,6 +42,22 @@
       var session = Session.read();
       return session && session.user ? session.user : null;
     },
+
+    isTokenExpired: function (token) {
+      try {
+        var parts = String(token || '').split('.');
+        if (parts.length !== 3) return true;
+        var base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        var padded = base64 + '==='.slice((base64.length + 3) % 4);
+        var payload = JSON.parse(atob(padded));
+        if (payload && typeof payload.exp === 'number') {
+          return payload.exp * 1000 <= Date.now();
+        }
+        return false;
+      } catch (error) {
+        return false;
+      }
+    },
   };
 
   // ── Location State ────────────────────────────────────
