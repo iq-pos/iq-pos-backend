@@ -1249,7 +1249,7 @@ async function getKitchenTickets(req, res) {
        LEFT JOIN customers dc ON dc.id = d.customer_id
        LEFT JOIN delivery_partners dp ON dp.id = d.delivery_partner_id
        ${whereStr}
-       ORDER BY kt.created_at DESC, kt.id DESC
+       ORDER BY kt.updated_at DESC, kt.id DESC
        LIMIT ${limit} OFFSET ${offset}`,
       queryParams
     );
@@ -1379,9 +1379,17 @@ async function markTicketReady(req, res) {
     }
 
     await db.execute(
-      "UPDATE kitchen_tickets SET kitchen_ticket_status = 'Ready' WHERE id = ? AND business_id = ?",
+      "UPDATE kitchen_tickets SET kitchen_ticket_status = 'Ready', updated_at = NOW() WHERE id = ? AND business_id = ?",
       [ticketId, businessId]
     );
+
+    const [timeRows] = await db.execute(
+      'SELECT created_at, updated_at FROM kitchen_tickets WHERE id = ? LIMIT 1',
+      [ticketId]
+    );
+    const timeRow = timeRows && timeRows[0] ? timeRows[0] : null;
+    const createdAtIso = toIsoTimestamp(timeRow?.created_at);
+    const updatedAtIso = toIsoTimestamp(timeRow?.updated_at) || new Date().toISOString();
 
     const resolvedReadyLocId = ticket.location_id || req.locationId || null;
     const readyPayload = {
@@ -1396,6 +1404,8 @@ async function markTicketReady(req, res) {
       table_name: ticket.table_name,
       customer_name: ticket.customer_name,
       kitchen_ticket_status: 'Ready',
+      ...(createdAtIso ? { created_at: createdAtIso } : {}),
+      updated_at: updatedAtIso,
     };
     if (resolvedReadyLocId) {
       emitToBusiness(ticket.business_id, 'kitchen_ticket_ready', readyPayload);
@@ -1414,6 +1424,8 @@ async function markTicketReady(req, res) {
       message: 'Ticket marked as ready.',
       ticket_id: ticketId,
       kitchen_ticket_status: 'Ready',
+      ...(createdAtIso ? { created_at: createdAtIso } : {}),
+      updated_at: updatedAtIso,
     });
   } catch (error) {
     console.error('markTicketReady error:', error);
