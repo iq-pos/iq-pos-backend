@@ -1759,7 +1759,11 @@ async function createOrder(req, res) {
       coupon_quantity = 1,
       coupons = null,
       notes = null,
+      expected_order_id = null,
+      expected_revision_number = null,
+      merge_mode = null,
     } = req.body;
+    const isAppendMode = String(merge_mode || '').trim().toLowerCase() === 'append';
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
@@ -2135,12 +2139,12 @@ async function createOrder(req, res) {
       productBasedTaxEnabled: createProductTaxState.product_based_tax_enabled,
     });
 
-    const subtotalVal = totals.subtotal;
-    const discountAmt = totals.normal_discount_amount;
+    let subtotalVal = totals.subtotal;
+    let discountAmt = totals.normal_discount_amount;
     const orderTaxGroupId = totals.tax_group_id ?? null;
     const orderTaxGroupName = totals.tax_group_name ?? null;
     const effectiveTaxPctVal = totals.tax_percentage;
-    const taxAmt = totals.tax_amount;
+    let taxAmt = totals.tax_amount;
     const taxBreakdownJson =
       Array.isArray(totals.tax_breakdown) && totals.tax_breakdown.length > 0
         ? JSON.stringify(totals.tax_breakdown)
@@ -2215,6 +2219,7 @@ async function createOrder(req, res) {
     // Set when this call folds into a table's already-open order, which decides
     // whether the broadcast below is order.created or order.updated.
     let existingOrderId = null;
+    let appendedToExisting = false;
     let nextRevisionNumber = 1;
     const previousItemQuantities = new Map();
     let previousKitchenLines = new Map();
@@ -2223,76 +2228,155 @@ async function createOrder(req, res) {
 
     if (typeVal === 'DineIn' && tId && statusVal === 'KitchenIn') {
       const [existingOrders] = await conn.execute(
-        `SELECT id, order_number, COALESCE(revision_number, 1) AS revision_number FROM transactions WHERE table_id = ? AND order_type = 'DineIn' AND order_status = 'KitchenIn' ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        `SELECT id, order_number, COALESCE(revision_number, 1) AS revision_number,
+                subtotal, discount_type, discount_value, discount_amount, tax_percentage,
+                last_terminal_id, last_terminal_name
+           FROM transactions
+          WHERE table_id = ? AND order_type = 'DineIn' AND order_status = 'KitchenIn'
+          ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
         [tId]
       );
       if (existingOrders.length > 0) {
-        orderId = existingOrders[0].id;
-        existingOrderId = orderId;
-        finalOrderNum = existingOrders[0].order_number;
-        nextRevisionNumber = (parseInt(existingOrders[0].revision_number, 10) || 1) + 1;
+        const existingRow = existingOrders[0];
+        const serverRev = parseInt(existingRow.revision_number, 10) || 1;
+        const hasExpOrder =
+          expected_order_id !== undefined &&
+          expected_order_id !== null &&
+          String(expected_order_id).trim() !== '';
+        const expOrderId = hasExpOrder ? parseInt(expected_order_id, 10) : null;
+        const hasExpRev =
+          expected_revision_number !== undefined &&
+          expected_revision_number !== null &&
+          String(expected_revision_number).trim() !== '';
+        const expRev = hasExpRev ? parseInt(expected_revision_number, 10) : null;
 
-        // A dine-in table's running order can be added to from any terminal, so
-        // the attribution columns use COALESCE: whichever terminal opened the
-        // order keeps the credit, and a later write only fills them in when
-        // they were never set. `revision_number` & `last_terminal_*` always advance.
-        await conn.execute(
-          `UPDATE transactions SET
-            subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
-            tax_group_id = ?, tax_group_name = ?, tax_percentage = ?, tax_amount = ?, tax_breakdown = ?, grand_total = ?,
-            original_amount = ?, round_off_amount = ?, payable_amount = ?,
-            round_off_enabled = ?, round_off_type = ?, round_off_value = ?,
-            applied_coupon_id = ?, applied_coupon_code = ?,
-            coupon_discount_amount = ?, coupon_before_gst_amount = ?, coupon_after_gst_amount = ?, coupon_deduction_mode = ?, applied_coupons_json = ?,
-            pax = CASE WHEN ? > 0 THEN ? ELSE pax END,
-            customer_id = COALESCE(?, customer_id),
-            payment_method = ?,
-            split_payments = ?,
-            notes = COALESCE(?, notes),
-            terminal_id = COALESCE(terminal_id, ?), terminal_name = COALESCE(terminal_name, ?),
-            terminal_type = COALESCE(terminal_type, ?),
-            location_id = COALESCE(location_id, ?),
-            user_id = COALESCE(user_id, ?), username = COALESCE(username, ?),
-            cash_shift_id = COALESCE(cash_shift_id, ?),
-            revision_number = ?,
-            last_terminal_id = ?,
-            last_terminal_name = ?
-           WHERE id = ?`,
-          [
-            subtotalVal, discountTypeVal, discountVal, discountAmt,
-            orderTaxGroupId, orderTaxGroupName, effectiveTaxPctVal, taxAmt, taxBreakdownJson, finalGrandTotalVal,
-            originalAmountVal, roundOffAmountVal, payableAmountVal,
-            roEnabledFlag, roTypeVal, roStepVal,
-            appliedCouponId, appliedCouponCode, couponDiscountAmt, couponBeforeGstAmt, couponAfterGstAmt, couponDeductionMode, appliedCouponsJson,
-            paxVal, paxVal,
-            resolvedCustomerId, finalPaymentMethod, splitJson,
-            orderNotesVal,
-            termId, termName, termType, orderLocationId, userId, userName,
-            cashShiftId,
-            nextRevisionNumber,
-            termId,
-            termName,
-            orderId,
-          ]
-        );
-
-        // Capture previous kitchen lines before replacing order_items so voided items are recorded immediately
-        previousKitchenLines = await readCurrentKitchenLines(conn, orderId);
-
-        // Capture previous line item quantities to compute delta deduction
-        const [oldItems] = await conn.execute(
-          'SELECT product_id, COALESCE(variation_id, 0) AS variation_id, SUM(quantity) AS total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id, COALESCE(variation_id, 0)',
-          [orderId]
-        );
-        for (const row of oldItems) {
-          previousItemQuantities.set(
-            `${row.product_id}:${row.variation_id || 0}`,
-            parseInt(row.total_qty, 10) || 0
-          );
+        // Optimistic lock: prevent silently deleting another terminal's kitchened-in items
+        // when two or more terminals opened the table concurrently.
+        const tableNewlyOccupied =
+          (hasExpOrder && expOrderId !== existingRow.id) ||
+          (!hasExpOrder && hasExpRev && expRev === 0);
+        const staleRevision = hasExpRev && expRev !== serverRev;
+        if (!isAppendMode && (tableNewlyOccupied || staleRevision)) {
+          await conn.rollback();
+          conn.release();
+          conn = null;
+          let currentOrder = null;
+          try {
+            const [curRows] = await db.execute(
+              `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone,
+                      c.credits AS customer_credits, c.points AS customer_points
+                 FROM transactions o
+                 LEFT JOIN customers c ON o.customer_id = c.id
+                WHERE o.id = ? LIMIT 1`,
+              [existingRow.id]
+            );
+            if (curRows.length > 0) {
+              await hydrateOrders(curRows, db, {
+                businessId,
+                locationId: orderLocationId,
+              });
+              currentOrder = curRows[0];
+            }
+          } catch (_) {}
+          return res.status(409).json({
+            success: false,
+            code: 'ORDER_CONFLICT',
+            reason: tableNewlyOccupied ? 'TABLE_ALREADY_OCCUPIED' : 'STALE_REVISION',
+            message: tableNewlyOccupied
+              ? `Table ${tName || tId} is already occupied${existingRow.last_terminal_name ? ` by ${existingRow.last_terminal_name}` : ''} (Order #${existingRow.order_number}).`
+              : `Table ${tName || tId} was updated by another terminal${existingRow.last_terminal_name ? ` (${existingRow.last_terminal_name})` : ''}. Please reload or append your items.`,
+            current_order: currentOrder,
+          });
         }
 
-        // Clear existing items to insert updated list
-        await conn.execute('DELETE FROM order_items WHERE order_id = ?', [orderId]);
+        orderId = existingRow.id;
+        existingOrderId = orderId;
+        finalOrderNum = existingRow.order_number;
+        nextRevisionNumber = serverRev + 1;
+
+        if (isAppendMode) {
+          // Atomic append: preserve all previously committed items (never DELETE them).
+          appendedToExisting = true;
+          await conn.execute(
+            `UPDATE transactions SET
+              pax = CASE WHEN ? > 0 THEN ? ELSE pax END,
+              customer_id = COALESCE(?, customer_id),
+              notes = COALESCE(?, notes),
+              revision_number = ?,
+              last_terminal_id = ?,
+              last_terminal_name = ?
+             WHERE id = ?`,
+            [
+              paxVal,
+              paxVal,
+              resolvedCustomerId,
+              orderNotesVal,
+              nextRevisionNumber,
+              termId,
+              termName,
+              orderId,
+            ]
+          );
+        } else {
+          // Full replace (same-revision edit from an up-to-date terminal)
+          await conn.execute(
+            `UPDATE transactions SET
+              subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
+              tax_group_id = ?, tax_group_name = ?, tax_percentage = ?, tax_amount = ?, tax_breakdown = ?, grand_total = ?,
+              original_amount = ?, round_off_amount = ?, payable_amount = ?,
+              round_off_enabled = ?, round_off_type = ?, round_off_value = ?,
+              applied_coupon_id = ?, applied_coupon_code = ?,
+              coupon_discount_amount = ?, coupon_before_gst_amount = ?, coupon_after_gst_amount = ?, coupon_deduction_mode = ?, applied_coupons_json = ?,
+              pax = CASE WHEN ? > 0 THEN ? ELSE pax END,
+              customer_id = COALESCE(?, customer_id),
+              payment_method = ?,
+              split_payments = ?,
+              notes = COALESCE(?, notes),
+              terminal_id = COALESCE(terminal_id, ?), terminal_name = COALESCE(terminal_name, ?),
+              terminal_type = COALESCE(terminal_type, ?),
+              location_id = COALESCE(location_id, ?),
+              user_id = COALESCE(user_id, ?), username = COALESCE(username, ?),
+              cash_shift_id = COALESCE(cash_shift_id, ?),
+              revision_number = ?,
+              last_terminal_id = ?,
+              last_terminal_name = ?
+             WHERE id = ?`,
+            [
+              subtotalVal, discountTypeVal, discountVal, discountAmt,
+              orderTaxGroupId, orderTaxGroupName, effectiveTaxPctVal, taxAmt, taxBreakdownJson, finalGrandTotalVal,
+              originalAmountVal, roundOffAmountVal, payableAmountVal,
+              roEnabledFlag, roTypeVal, roStepVal,
+              appliedCouponId, appliedCouponCode, couponDiscountAmt, couponBeforeGstAmt, couponAfterGstAmt, couponDeductionMode, appliedCouponsJson,
+              paxVal, paxVal,
+              resolvedCustomerId, finalPaymentMethod, splitJson,
+              orderNotesVal,
+              termId, termName, termType, orderLocationId, userId, userName,
+              cashShiftId,
+              nextRevisionNumber,
+              termId,
+              termName,
+              orderId,
+            ]
+          );
+
+          // Capture previous kitchen lines before replacing order_items so voided items are recorded immediately
+          previousKitchenLines = await readCurrentKitchenLines(conn, orderId);
+
+          // Capture previous line item quantities to compute delta deduction
+          const [oldItems] = await conn.execute(
+            'SELECT product_id, COALESCE(variation_id, 0) AS variation_id, SUM(quantity) AS total_qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id, COALESCE(variation_id, 0)',
+            [orderId]
+          );
+          for (const row of oldItems) {
+            previousItemQuantities.set(
+              `${row.product_id}:${row.variation_id || 0}`,
+              parseInt(row.total_qty, 10) || 0
+            );
+          }
+
+          // Clear existing items to insert updated list
+          await conn.execute('DELETE FROM order_items WHERE order_id = ?', [orderId]);
+        }
       }
     }
 
@@ -2406,6 +2490,44 @@ async function createOrder(req, res) {
       }));
       delete item.resolved_modifiers;
       delete item.combo_items_json;
+    }
+
+    // Recompute authoritative combined totals when atomically appending onto an existing order
+    if (appendedToExisting && orderId) {
+      const [[aggRow]] = await conn.execute(
+        'SELECT COALESCE(SUM(total), 0) AS total_sub FROM order_items WHERE order_id = ?',
+        [orderId]
+      );
+      const [[txMeta]] = await conn.execute(
+        'SELECT discount_type, discount_value, discount_amount, tax_percentage, coupon_discount_amount FROM transactions WHERE id = ? LIMIT 1',
+        [orderId]
+      );
+      const newSub = round2(parseFloat(aggRow?.total_sub) || 0);
+      const dType = txMeta?.discount_type || 'none';
+      const dVal = parseFloat(txMeta?.discount_value) || 0;
+      const newDisc = dType === 'percent'
+        ? round2((newSub * dVal) / 100)
+        : (dType === 'fixed' ? round2(Math.min(newSub, dVal)) : round2(parseFloat(txMeta?.discount_amount) || 0));
+      const cDisc = round2(parseFloat(txMeta?.coupon_discount_amount) || 0);
+      const taxable = Math.max(0, round2(newSub - newDisc - cDisc));
+      const pct = parseFloat(txMeta?.tax_percentage) || 0;
+      const newTax = round2((taxable * pct) / 100);
+      const newGrand = round2(taxable + newTax);
+      const ro = computeRoundOff(newGrand, roundOffSettings);
+      subtotalVal = newSub;
+      discountAmt = newDisc;
+      taxAmt = newTax;
+      originalAmountVal = ro.original_amount;
+      roundOffAmountVal = ro.round_off_amount;
+      payableAmountVal = ro.payable_amount;
+      finalGrandTotalVal = roundOffSettings.enabled ? payableAmountVal : newGrand;
+      await conn.execute(
+        `UPDATE transactions
+            SET subtotal = ?, discount_amount = ?, tax_amount = ?, grand_total = ?,
+                original_amount = ?, round_off_amount = ?, payable_amount = ?
+          WHERE id = ?`,
+        [subtotalVal, discountAmt, taxAmt, finalGrandTotalVal, originalAmountVal, roundOffAmountVal, payableAmountVal, orderId]
+      );
     }
 
     // Record itemized payment breakdown in order_payments if order is Completed
@@ -2537,6 +2659,12 @@ async function createOrder(req, res) {
           location_id: orderLocationId,
           table_id: tId,
           status: 'Reserved',
+          has_active_order: true,
+          active_order_id: orderId,
+          active_order_number: finalOrderNum,
+          revision_number: nextRevisionNumber,
+          occupied_by_terminal_id: termId,
+          last_terminal_name: termName,
         });
       } catch (tableError) {
         console.error('table reserve failed:', tableError.message);
@@ -2814,6 +2942,40 @@ function stripOrderCommissionFields(order) {
     delete order[key];
   }
   return order;
+}
+
+/**
+ * Shared order hydrator reused by `getOrders`, `floorController.getFloorTableStatuses`,
+ * and `409 ORDER_CONFLICT` responses so items, variations, modifiers, combos, taxes,
+ * coupons, refunds, and kitchen-sent snapshots match identically everywhere.
+ */
+async function hydrateOrders(orders, runner = db, { businessId = null, locationId = null } = {}) {
+  if (!Array.isArray(orders) || orders.length === 0) return orders;
+
+  for (const ord of orders) {
+    const [items] = await runner.execute(
+      'SELECT oi.*, p.category_id, COALESCE(pl_ov.label_printer_enabled, 0) AS label_printer_enabled FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN product_locations pl_ov ON pl_ov.product_id = p.id AND pl_ov.location_id = ? WHERE oi.order_id = ? ORDER BY oi.id ASC',
+      [ord.location_id || null, ord.id]
+    );
+    ord.items = items;
+    const parsedSplit = parseSplitPayments(ord.split_payments);
+    ord.split_payments = parsedSplit.length > 0 ? parsedSplit : null;
+  }
+
+  await attachKitchenSentItems(orders);
+  await attachKitchenVoidItems(orders);
+  await attachCouponDetails(orders);
+  await attachOrderItemModifiersAndCombos(runner, orders);
+  const listBizId = businessId || orders[0]?.business_id || null;
+  const listLocId = locationId || orders[0]?.location_id || null;
+  const listRoSettings = listBizId ? await getBusinessRoundOffSettings(runner, listBizId, listLocId) : null;
+  attachRefundSummaries(orders, listRoSettings);
+  await attachOrderPointsDetails(orders, runner);
+  await attachOrderRefundDetails(orders, runner);
+  for (const ord of orders) {
+    stripOrderCommissionFields(ord);
+  }
+  return orders;
 }
 
 // GET /api/orders - Get Orders List
@@ -6800,4 +6962,5 @@ module.exports = {
   itemKeyFor,
   computeKitchenDelta,
   stripOrderCommissionFields,
+  hydrateOrders,
 };

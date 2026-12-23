@@ -295,10 +295,15 @@ async function saveFloorPlanLayout(req, res) {
 }
 
 // GET /api/floors/statuses - Lightweight floor & table status summary for app launch
+// When `?include_active_orders=1` is passed, also returns fully hydrated active
+// Dine-In orders (`active_orders`) in the same round trip for instant offline SQLite seeding.
 async function getFloorTableStatuses(req, res) {
   try {
     const businessId = req.businessId || req.query.business_id || req.headers['x-business-id'];
     const flrLocFilter = buildLocationFilterSql('location_id', req);
+    const includeActiveOrders =
+      req.query?.include_active_orders === '1' ||
+      String(req.query?.include_active_orders || '').toLowerCase() === 'true';
 
     const [[floors], [tables], [activeOrders]] = await Promise.all([
       db.execute(
@@ -310,7 +315,7 @@ async function getFloorTableStatuses(req, res) {
         [businessId, ...flrLocFilter.params]
       ),
       db.execute(
-        `SELECT id, table_id, order_number
+        `SELECT id, table_id, order_number, COALESCE(revision_number, 1) AS revision_number
          FROM transactions
          WHERE business_id = ? AND ${flrLocFilter.clause}
            AND order_type = 'DineIn'
@@ -322,13 +327,17 @@ async function getFloorTableStatuses(req, res) {
     ]);
 
     const activeOrderByTable = new Map();
+    const activeOrderIds = [];
     for (const row of activeOrders) {
       const tid = Number(row.table_id);
       if (tid > 0 && !activeOrderByTable.has(tid)) {
+        const oid = Number(row.id);
         activeOrderByTable.set(tid, {
-          active_order_id: Number(row.id),
+          active_order_id: oid,
           active_order_number: row.order_number || null,
+          revision_number: parseInt(row.revision_number, 10) || 1,
         });
+        activeOrderIds.push(oid);
       }
     }
 
@@ -355,6 +364,7 @@ async function getFloorTableStatuses(req, res) {
         has_active_order: hasActiveOrder,
         active_order_id: active ? active.active_order_id : null,
         active_order_number: active ? active.active_order_number : null,
+        revision_number: active ? active.revision_number : 0,
       });
     }
 
@@ -370,11 +380,40 @@ async function getFloorTableStatuses(req, res) {
       };
     });
 
-    return res.status(200).json({
+    const response = {
       success: true,
       business_id: businessId,
       floors: payloadFloors,
-    });
+    };
+
+    if (includeActiveOrders) {
+      let hydratedActiveOrders = [];
+      if (activeOrderIds.length > 0) {
+        const placeholders = activeOrderIds.map(() => '?').join(', ');
+        const [fullRows] = await db.execute(
+          `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone,
+                  c.credits AS customer_credits, c.points AS customer_points,
+                  dp.name AS delivery_partner_name, dp.phone AS delivery_partner_phone
+             FROM transactions o
+             LEFT JOIN customers c ON o.customer_id = c.id
+             LEFT JOIN delivery_partners dp ON o.delivery_partner_id = dp.id
+            WHERE o.id IN (${placeholders})
+            ORDER BY o.id DESC`,
+          activeOrderIds
+        );
+        if (fullRows.length > 0) {
+          const { hydrateOrders } = require('./orderController');
+          const locId = req.locationScope === 'all' ? null : (req.locationId || null);
+          hydratedActiveOrders = await hydrateOrders(fullRows, db, {
+            businessId,
+            locationId: locId,
+          });
+        }
+      }
+      response.active_orders = hydratedActiveOrders;
+    }
+
+    return res.status(200).json(response);
   } catch (error) {
     console.error('getFloorTableStatuses error:', error);
     return res.status(500).json({
