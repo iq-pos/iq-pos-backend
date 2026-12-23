@@ -159,6 +159,14 @@ app.get('/superadmin/email-settings', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'superadmin', 'email-settings.html'));
 });
 
+app.get('/superadmin/terminal-management', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'superadmin', 'terminal-management.html'));
+});
+
+app.get('/superadmin/terminals', (req, res) => {
+  res.redirect('/superadmin/terminal-management');
+});
+
 app.get('/superadmin/business-settings', (req, res) => {
   res.redirect('/superadmin/email-settings');
 });

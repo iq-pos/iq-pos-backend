@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Terminal Management — IQ POS Super Admin</title>
+  <link rel="stylesheet" href="/superadmin/css/style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <style>
+    .badge-pending {
+      background: rgba(245, 158, 11, 0.14);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+
+    .badge-paired {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(99, 102, 241, 0.14);
+      color: #a5b4fc;
+      border: 1px solid rgba(99, 102, 241, 0.35);
+    }
+
+    .badge-unpaired {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(148, 163, 184, 0.12);
+      color: #94a3b8;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+
+    .btn-view-details {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-view-details:hover {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(16, 185, 129, 0.5);
+    }
+
+    .tm-filter-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-color, #23304a);
+      background: var(--bg-input, #0a0e1a);
+      color: var(--text-muted, #94a3b8);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tm-filter-pill:hover {
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #e2e8f0;
+    }
+
+    .tm-filter-pill.active {
+      border-color: #10b981;
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+    }
+
+    .tm-filter-count {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: #cbd5e1;
+    }
+
+    .tm-filter-pill.active .tm-filter-count {
+      background: rgba(16, 185, 129, 0.25);
+      color: #ecfdf5;
+    }
+
+    .tm-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .tm-biz-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(16, 185, 129, 0.12);
+      color: #10b981;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      vertical-align: middle;
+    }
+
+    .tm-toast-container {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .tm-toast {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      background: #131b2e;
+      color: #f8fafc;
+      border: 1px solid #23304a;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+      min-width: 240px;
+      max-width: 380px;
+    }
+
+    .tm-toast.success {
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+
+    .tm-toast.error {
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+
+    .tm-spin {
+      animation: tmSpin 0.8s linear infinite;
+    }
+
+    @keyframes tmSpin {
+      from {
+        transform: rotate(0deg);
+      }
+
+      to {
+        transform: rotate(360deg);
+      }
+    }
+  </style>
+</head>
+
+<body class="dashboard-page">
+  <div class="sa-layout">
+    <!-- Super Admin Sidebar -->
+    <aside class="sa-sidebar">
+      <div class="sa-sidebar-brand">
+        <div class="brand-icon">
+          <i class="fa-solid fa-shield-halved"></i>
+        </div>
+        <div>
+          <div class="brand-title">IQ POS</div>
+          <div class="brand-badge">Super Admin</div>
+        </div>
+      </div>
+
+      <nav class="sa-nav">
+        <div class="sa-nav-section-title">Business Management</div>
+        <a href="/superadmin/dashboard" class="sa-nav-link" id="navPlatformDirectory">
+          <i class="fa-solid fa-store"></i>
+          <span>Platform Business Directory</span>
+        </a>
+
+        <div class="sa-nav-section-title">Business Configuration</div>
+        <div class="sa-nav-group open" id="navGroupBusinessSettings">
+          <div class="sa-nav-group-header" id="navGroupBusinessSettingsHeader">
+            <i class="fa-solid fa-sliders"></i>
+            <span>Business Settings</span>
+            <i class="fa-solid fa-chevron-down sa-group-chevron"></i>
+          </div>
+          <div class="sa-nav-subitems">
+            <a href="/superadmin/email-settings" class="sa-nav-sublink" id="navBusinessEmailSettings">
+              <i class="fa-solid fa-envelope-circle-check"></i>
+              <span>Business Email Settings</span>
+            </a>
+            <a href="/superadmin/terminal-management" class="sa-nav-sublink active" id="navTerminalManagement">
+              <i class="fa-solid fa-desktop"></i>
+              <span>Terminal Management</span>
+            </a>
+          </div>
+        </div>
+      </nav>
+
+      <div class="sa-sidebar-footer">
+        <div class="user-tag">
+          <div class="user-avatar" id="userAvatar">SA</div>
+          <span id="usernameDisplay">Super Admin</span>
+        </div>
+        <button id="logoutBtn" class="btn-logout" title="Sign out from Super Admin portal">
+          <i class="fa-solid fa-arrow-right-from-bracket"></i>
+          <span>Logout</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="sa-main-area">
+      <main class="main-content">
+        <!-- Breadcrumb Navigation -->
+        <nav class="breadcrumb-nav">
+          <a href="/superadmin/dashboard" class="breadcrumb-item">
+            <i class="fa-solid fa-house"></i>
+            <span>Dashboard</span>
+          </a>
+          <span class="breadcrumb-separator"><i class="fa-solid fa-chevron-right"></i></span>
+          <span class="breadcrumb-item">Business Settings</span>
+          <span class="breadcrumb-separator"><i class="fa-solid fa-chevron-right"></i></span>
+          <a href="/superadmin/terminal-management" class="breadcrumb-item" id="breadcrumbTerminalLink">Terminal Management</a>
+          <span class="breadcrumb-separator" id="breadcrumbDetailSep" style="display: none;"><i class="fa-solid fa-chevron-right"></i></span>
+          <span class="breadcrumb-current" id="breadcrumbDetailLabel" style="display: none;">Business Terminals</span>
+        </nav>
+
+        <!-- Global Alert Box -->
+        <div id="pageAlertBox" class="alert" style="margin-bottom: 20px; display: none;">
+          <span id="pageAlertMsg"></span>
+        </div>
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!--  VIEW 1: BUSINESS LISTING                          -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <div id="listView">
+          <div class="page-title-row">
+            <div>
+              <h1 class="page-title" style="display: flex; align-items: center; gap: 10px;">
+                <i class="fa-solid fa-desktop" style="color: #10b981;"></i>
+                <span>Terminal Management</span>
+              </h1>
+              <p class="page-subtitle">Review business-level terminal registrations, device pairings, and approval requests across all locations</p>
+            </div>
+            <button id="refreshListBtn" class="btn-logout"
+              style="color: #10b981; border-color: rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.1);">
+              <i class="fa-solid fa-arrows-rotate" id="refreshListIcon"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <!-- KPI Cards -->
+          <div class="metrics-grid">
+            <div class="metric-card">
+              <div class="metric-icon-box icon-blue">
+                <i class="fa-solid fa-building"></i>
+              </div>
+              <div class="metric-info">
+                <span class="metric-label">Businesses</span>
+                <span class="metric-value" id="kpiBusinesses">--</span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon-box icon-purple">
+                <i class="fa-solid fa-desktop"></i>
+              </div>
+              <div class="metric-info">
+                <span class="metric-label">Total Terminals</span>
+                <span class="metric-value" id="kpiTotalTerminals">--</span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon-box icon-emerald">
+                <i class="fa-solid fa-circle-check"></i>
+              </div>
+              <div class="metric-info">
+                <span class="metric-label">Approved Terminals</span>
+                <span class="metric-value" id="kpiApprovedTerminals" style="color: #34d399;">--</span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon-box icon-amber">
+                <i class="fa-solid fa-hourglass-half"></i>
+              </div>
+              <div class="metric-info">
+                <span class="metric-label">Pending Approval</span>
+                <span class="metric-value" id="kpiPendingTerminals" style="color: #fbbf24;">--</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Businesses Table Card -->
+          <div class="table-card">
+            <div class="table-toolbar">
+              <div class="table-heading" style="display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-building" style="color: #10b981;"></i>
+                <span>Registered Businesses</span>
+                <span id="businessCountBadge" class="stat-pill">Loading...</span>
+              </div>
+              <div class="table-actions">
+                <div class="search-input-box">
+                  <span class="input-icon" style="left: 10px; font-size: 13px;"><i class="fa-solid fa-magnifying-glass"></i></span>
+                  <input type="text" id="searchInput" class="search-input" placeholder="Search business name or ID...">
+                </div>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Business Name</th>
+                    <th>Locations</th>
+                    <th>Total Terminals</th>
+                    <th>Approved</th>
+                    <th>Pending</th>
+                    <th>Approved By</th>
+                    <th>Approved At</th>
+                    <th style="text-align: right;">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="businessesTableBody">
+                  <tr>
+                    <td colspan="8" class="empty-state">
+                      <span class="spinner"></span>
+                      <p style="margin-top: 12px;">Loading business terminal directory...</p>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!--  VIEW 2: BUSINESS TERMINAL DETAIL (BY LOCATION)    -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <div id="detailView" style="display: none;">
+          <div class="page-title-row" style="align-items: flex-start; flex-wrap: wrap; gap: 14px;">
+            <div>
+              <button type="button" id="backToListBtn" class="btn-logout" style="margin-bottom: 12px; color: #cbd5e1; border-color: #334155; background: #1e293b;">
+                <i class="fa-solid fa-arrow-left"></i>
+                <span>Back to Businesses</span>
+              </button>
+              <h1 class="page-title" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <i class="fa-solid fa-desktop" style="color: #10b981;"></i>
+                <span id="detailBizName">Business Terminals</span>
+                <span id="detailBizIdBadge" class="tm-biz-badge">ID: —</span>
+              </h1>
+              <p class="page-subtitle">Manage terminal device pairing and Super Admin approvals across all locations</p>
+            </div>
+            <button type="button" id="refreshDetailBtn" class="btn-logout"
+              style="color: #10b981; border-color: rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.1);">
+              <i class="fa-solid fa-arrows-rotate" id="refreshDetailIcon"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <!-- Status Filter Toolbar -->
+          <div class="table-card" style="margin-bottom: 20px;">
+            <div class="table-toolbar" style="flex-wrap: wrap; gap: 14px;">
+              <div id="statusFilterBar" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="tm-filter-pill active" data-filter="All">
+                  <span>All</span>
+                  <span class="tm-filter-count" id="countAll">0</span>
+                </button>
+                <button type="button" class="tm-filter-pill" data-filter="Approved">
+                  <span>Approved</span>
+                  <span class="tm-filter-count" id="countApproved">0</span>
+                </button>
+                <button type="button" class="tm-filter-pill" data-filter="Pending">
+                  <span>Pending</span>
+                  <span class="tm-filter-count" id="countPending">0</span>
+                </button>
+                <button type="button" class="tm-filter-pill" data-filter="Rejected">
+                  <span>Rejected</span>
+                  <span class="tm-filter-count" id="countRejected">0</span>
+                </button>
+              </div>
+              <div style="font-size: 12.5px; color: #94a3b8;">
+                First 2 terminals per business are auto-approved; 3rd onwards require approval.
+              </div>
+            </div>
+          </div>
+
+          <!-- Dynamic Location Cards -->
+          <div id="locationsContainer"></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirmModalOverlay" class="modal-overlay" style="display: none;">
+    <div class="modal-card" style="max-width: 440px;">
+      <div class="modal-header">
+        <div class="modal-title-box">
+          <div class="modal-icon" id="confirmModalIcon">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+          </div>
+          <div>
+            <div class="modal-title" id="confirmModalTitle">Confirm Action</div>
+          </div>
+        </div>
+        <button type="button" class="modal-close-btn" id="confirmModalClose">&times;</button>
+      </div>
+      <div class="modal-body" style="padding: 18px 22px; color: #cbd5e1; font-size: 13.5px; line-height: 1.5;" id="confirmModalMessage">
+        Are you sure?
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button type="button" class="btn-logout" id="confirmModalCancel" style="color: #cbd5e1; border-color: #334155; background: #1e293b;">Cancel</button>
+        <button type="button" class="btn-action" id="confirmModalOk" style="padding: 8px 16px;">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="tm-toast-container"></div>
+
+  <script src="/superadmin/js/auth.js"></script>
+  <script src="/superadmin/js/terminal-management.js"></script>
+</body>
+
+</html>

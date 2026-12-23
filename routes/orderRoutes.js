@@ -21,7 +21,11 @@ const {
   getOrderRefunds,
 } = require('../controllers/orderController');
 const { getCustomerOrders } = require('../controllers/customerController');
-const { syncOrdersBatch, verifyOfflineOrdersSync } = require('../services/offlineSyncService');
+const {
+  syncOrdersBatch,
+  verifyOfflineOrdersSync,
+  resolveSyncConflict,
+} = require('../services/offlineSyncService');
 
 // Optional, not required: these routes have always accepted anonymous calls and
 // some POS screens still make them. When a token is present the order records
@@ -35,6 +39,7 @@ router.get('/customer-history',       getCustomerOrders);
 router.get('/stats',                  getOrderStats);
 router.post('/sync-batch',              syncOrdersBatch);
 router.post('/verify-sync',             verifyOfflineOrdersSync);
+router.post('/resolve-sync-conflict',   resolveSyncConflict);
 router.delete('/cancelled',           deleteCancelledOrders);
 
 // Active Table Order routes for Smart Ordering

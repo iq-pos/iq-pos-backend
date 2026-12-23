@@ -35,6 +35,14 @@
     return '<span class="badge ' + cls + '"><span class="dot"></span>' + status + '</span>';
   }
 
+  function approvalBadge(approvalStatus) {
+    var value = approvalStatus || 'Approved';
+    var cls = value === 'Approved'
+      ? 'badge-active'
+      : (value === 'Rejected' ? 'badge-inactive' : 'badge-pending');
+    return '<span class="badge ' + cls + '"><span class="dot"></span>' + escapeHtml(value) + '</span>';
+  }
+
   function typeBadge(type) {
     return type === 'Primary'
       ? '<span class="badge badge-primary">Primary</span>'
@@ -65,6 +73,7 @@
         '<td><span class="code-chip">' + escapeHtml(terminal.terminal_code) + '</span></td>' +
         '<td>' + typeBadge(terminal.terminal_type) + '</td>' +
         '<td>' + statusBadge(terminal.status) + '</td>' +
+        '<td>' + approvalBadge(terminal.approval_status) + '</td>' +
         '<td>' + formatDate(terminal.created_at) + '</td>' +
         '<td class="actions-col"><div class="row-actions">' +
           '<button class="btn-link edit" data-act="edit" data-id="' + terminal.id + '">Edit</button>' +
@@ -112,7 +121,7 @@
       '<div class="table-wrap"><table>' +
         '<thead><tr>' +
           '<th>Terminal</th><th>Location</th><th>Code</th><th>Type</th>' +
-          '<th>Status</th><th>Created</th><th class="actions-col">Actions</th>' +
+          '<th>Status</th><th>Approval Status</th><th>Created</th><th class="actions-col">Actions</th>' +
         '</tr></thead>' +
         '<tbody>' + visible.map(renderRow).join('') + '</tbody>' +
       '</table></div>';
