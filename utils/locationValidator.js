@@ -9,7 +9,7 @@ const LOCATION_SELECT_FIELDS = `
   module_dine_in, module_quick_sale, module_analytics_dashboard,
   module_printers, module_barcode, module_email_configuration,
   module_stock_management, module_smart_ordering, module_sales_commission,
-  module_product_tax, module_location_map,
+  module_product_tax, module_location_map, module_online_mode,
   created_at, updated_at
 `;
 
@@ -22,7 +22,7 @@ const LOCATION_SELECT_FIELDS_L = `
   l.module_dine_in, l.module_quick_sale, l.module_analytics_dashboard,
   l.module_printers, l.module_barcode, l.module_email_configuration,
   l.module_stock_management, l.module_smart_ordering, l.module_sales_commission,
-  l.module_product_tax, l.module_location_map,
+  l.module_product_tax, l.module_location_map, l.module_online_mode,
   l.created_at, l.updated_at
 `;
 

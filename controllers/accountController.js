@@ -28,9 +28,15 @@ const MODULE_KEYS = [
   'module_sales_commission',
   'module_product_tax',
   'module_location_map',
+  'module_online_mode',
 ];
 
 function extractModuleFlags(row) {
+  const rawOnline = row?.module_online_mode;
+  const onlineMode =
+    rawOnline === undefined || rawOnline === null
+      ? true
+      : (rawOnline === true || rawOnline === 1 || rawOnline === '1' || rawOnline === 'true');
   return {
     module_dine_in: Boolean(row?.module_dine_in),
     module_quick_sale: true,
@@ -43,13 +49,20 @@ function extractModuleFlags(row) {
     module_sales_commission: Boolean(row?.module_sales_commission),
     module_product_tax: Boolean(row?.module_product_tax),
     module_location_map: Boolean(row?.module_location_map),
+    module_online_mode: onlineMode,
   };
 }
 
 function combineEffectiveModules(superAdmin, customerSelections) {
   const out = {};
   for (const key of MODULE_KEYS) {
-    out[key] = key === 'module_quick_sale' ? true : Boolean(superAdmin[key] && customerSelections[key]);
+    if (key === 'module_quick_sale') {
+      out[key] = true;
+    } else if (key === 'module_online_mode') {
+      out[key] = Boolean(superAdmin[key]);
+    } else {
+      out[key] = Boolean(superAdmin[key] && customerSelections[key]);
+    }
   }
   return out;
 }
@@ -85,7 +98,8 @@ async function resolveAccountLocation(req, businessId) {
                 COALESCE(module_smart_ordering, 0) AS module_smart_ordering,
                 COALESCE(module_sales_commission, 0) AS module_sales_commission,
                 COALESCE(module_product_tax, 0) AS module_product_tax,
-                COALESCE(module_location_map, 0) AS module_location_map
+                COALESCE(module_location_map, 0) AS module_location_map,
+                COALESCE(module_online_mode, 1) AS module_online_mode
            FROM locations
           WHERE id = ? AND business_id = ?
           LIMIT 1`,
@@ -202,7 +216,7 @@ async function getAccount(req, res) {
     const customerSelections = extractModuleFlags(posRows[0] || {});
     if (!posRows.length) {
       for (const k of MODULE_KEYS) {
-        if (k !== 'module_quick_sale') customerSelections[k] = false;
+        if (k !== 'module_quick_sale' && k !== 'module_online_mode') customerSelections[k] = false;
       }
     }
 
@@ -452,7 +466,7 @@ async function getBusinessModules(req, res) {
     const customerSelections = extractModuleFlags(posRows[0] || {});
     if (!posRows.length) {
       for (const k of MODULE_KEYS) {
-        if (k !== 'module_quick_sale') customerSelections[k] = false;
+        if (k !== 'module_quick_sale' && k !== 'module_online_mode') customerSelections[k] = false;
       }
     }
 
@@ -559,7 +573,8 @@ async function updateBusinessModules(req, res) {
               COALESCE(module_smart_ordering, 0) AS module_smart_ordering,
               COALESCE(module_sales_commission, 0) AS module_sales_commission,
               COALESCE(module_product_tax, 0) AS module_product_tax,
-              COALESCE(module_location_map, 0) AS module_location_map
+              COALESCE(module_location_map, 0) AS module_location_map,
+              COALESCE(module_online_mode, 1) AS module_online_mode
          FROM locations
         WHERE id = ? AND business_id = ?
         LIMIT 1`,
@@ -634,6 +649,7 @@ async function updateBusinessModules(req, res) {
       module_sales_commission: Boolean(salesCommission),
       module_product_tax: Boolean(productTax),
       module_location_map: Boolean(locationMap),
+      module_online_mode: Boolean(superAdmin.module_online_mode),
     };
 
     const effectiveModules = combineEffectiveModules(superAdmin, customerSelections);

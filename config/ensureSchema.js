@@ -2327,6 +2327,7 @@ async function ensureProductWiseTaxSchema() {
     if (await tableExists('locations')) {
       await ensureColumn('locations', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
       await ensureColumn('locations', 'module_location_map', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await ensureColumn('locations', 'module_online_mode', 'TINYINT(1) NOT NULL DEFAULT 1');
     }
     if (await tableExists('pos_modules')) {
       await ensureColumn('pos_modules', 'module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0');
@@ -3650,6 +3651,7 @@ async function ensureLocationSchema() {
       ['module_sales_commission', 'TINYINT(1) NOT NULL DEFAULT 0'],
       ['module_product_tax', 'TINYINT(1) NOT NULL DEFAULT 0'],
       ['module_location_map', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      ['module_online_mode', 'TINYINT(1) NOT NULL DEFAULT 1'],
     ];
     const addedLocLicenseCols = new Map();
 
@@ -3688,6 +3690,7 @@ async function ensureLocationSchema() {
           module_sales_commission    TINYINT(1) NOT NULL DEFAULT 0,
           module_product_tax         TINYINT(1) NOT NULL DEFAULT 0,
           module_location_map        TINYINT(1) NOT NULL DEFAULT 0,
+          module_online_mode         TINYINT(1) NOT NULL DEFAULT 1,
           created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY uq_locations_biz_code (business_id, location_code),

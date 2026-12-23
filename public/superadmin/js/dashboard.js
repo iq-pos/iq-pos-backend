@@ -404,6 +404,17 @@ document.addEventListener('DOMContentLoaded', () => {
       border: 'rgba(37, 99, 235, 0.3)',
       locked: false,
     },
+    {
+      key: 'module_online_mode',
+      title: 'Online Mode',
+      desc: 'Controls visibility of App Header Refresh, Terminal/User Selection Online Mode pill, and Offline Mode Settings.',
+      icon: 'fa-wifi',
+      bg: 'rgba(16, 185, 129, 0.15)',
+      color: '#10b981',
+      border: 'rgba(16, 185, 129, 0.3)',
+      locked: false,
+      defaultEnabled: true,
+    },
   ];
 
   function renewalStatusClass(status) {
@@ -460,7 +471,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const isLocActive = String(loc.status || 'Active') === 'Active';
         const renewalStatus = loc.renewal_status || 'None';
         const modulesHtml = POS_MODULES.map((mod) => {
-          const checked = mod.locked ? true : Boolean(loc[mod.key]);
+          const rawVal = loc[mod.key];
+          const checked = mod.locked
+            ? true
+            : (rawVal === undefined || rawVal === null ? Boolean(mod.defaultEnabled) : Boolean(rawVal));
           return `
             <div class="module-config-card ${mod.locked ? 'is-locked' : ''}">
               <div class="mod-card-left">

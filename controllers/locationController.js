@@ -56,6 +56,13 @@ function formatLocationRow(row, counts = {}) {
     module_sales_commission: Boolean(row.module_sales_commission),
     module_product_tax: Boolean(row.module_product_tax),
     module_location_map: Boolean(row.module_location_map),
+    module_online_mode:
+      row.module_online_mode === undefined || row.module_online_mode === null
+        ? true
+        : (row.module_online_mode === true ||
+           row.module_online_mode === 1 ||
+           row.module_online_mode === '1' ||
+           row.module_online_mode === 'true'),
     terminals_count: Number(c.terminals_count || 0),
     tables_count: Number(c.tables_count || 0),
     staff_count: Number(c.staff_count || 0),
@@ -242,8 +249,8 @@ async function createLocation(req, res) {
           expiration_date, renewal_date, renewal_status,
           module_dine_in, module_quick_sale, module_analytics_dashboard,
           module_printers, module_barcode, module_email_configuration,
-          module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax, module_location_map)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)`,
+          module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax, module_location_map, module_online_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)`,
       [
         businessId,
         locationCode,

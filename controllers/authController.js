@@ -386,8 +386,8 @@ async function provisionFromRegistration(record) {
               expiration_date, renewal_date, renewal_status,
               module_dine_in, module_quick_sale, module_analytics_dashboard,
               module_printers, module_barcode, module_email_configuration,
-              module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax, module_location_map)
-           VALUES (?, 'MAIN', 'Main Location', ?, ?, 1, 'Active', ?, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)`,
+              module_stock_management, module_smart_ordering, module_sales_commission, module_product_tax, module_location_map, module_online_mode)
+           VALUES (?, 'MAIN', 'Main Location', ?, ?, 1, 'Active', ?, NULL, 'None', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)`,
           [businessId, (record.email || '').toLowerCase() || null, record.phone || null, expiration]
         );
         defaultLocId = locRes.insertId;
