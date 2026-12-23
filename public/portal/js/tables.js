@@ -350,7 +350,7 @@
         var tableObj = tablesState.tables.find(function (t) { return String(t.id) === String(id); });
         var link = (tableObj && tableObj.qr_url)
           ? tableObj.qr_url
-          : ('https://iq-smart-order.vercel.app/?tableId=' + id + (user.business_id ? '&business_id=' + encodeURIComponent(user.business_id) : ''));
+          : ('https://smart-ordering.iqpos.in/?tableId=' + id + (user.business_id ? '&business_id=' + encodeURIComponent(user.business_id) : ''));
         navigator.clipboard.writeText(link).then(function () {
           toast('Table #' + id + ' link copied to clipboard.');
         }).catch(function () {

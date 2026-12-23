@@ -73,9 +73,15 @@ async function getStocks(req, res) {
     let untrackableCount = 0;
 
     for (const s of result.stocks) {
+      const isManuallyOut =
+        s.availability_status === 'OutOfStock' || s.stock_status === 'OutOfStock';
       if (!s.track_stock) {
-        untrackableCount++;
-      } else if (!s.has_stock_record || (s.stock ?? 0) <= 0) {
+        if (isManuallyOut) {
+          outOfStockCount++;
+        } else {
+          untrackableCount++;
+        }
+      } else if (isManuallyOut || !s.has_stock_record || (s.stock ?? 0) <= 0) {
         outOfStockCount++;
       } else if (s.stock <= lowLimit) {
         lowStockCount++;
@@ -216,6 +222,7 @@ async function upsertStock(req, res) {
     const stock = req.body?.stock !== undefined ? req.body.stock : req.body?.new_stock;
     const adjustment = req.body?.adjustment;
     const trackStock = req.body?.track_stock;
+    const stockStatus = req.body?.stock_status ?? req.body?.stockStatus;
     const notes = req.body?.notes;
     const terminalId = getTerminalId(req);
 
@@ -228,14 +235,18 @@ async function upsertStock(req, res) {
       stock,
       adjustment,
       trackStock,
+      stockStatus,
       terminalId,
       userId: req.user?.id ?? null,
       notes,
     });
     await conn.commit();
 
-    // Only emit catalog delta sync tracking if track_stock config changed
-    if (trackStock !== undefined && trackStock !== null) {
+    // Emit catalog delta sync tracking when track_stock or availability stock_status changed
+    if (
+      (trackStock !== undefined && trackStock !== null) ||
+      (stockStatus !== undefined && stockStatus !== null)
+    ) {
       try {
         await markProductUpdatedForAllTerminals(productId, businessId, 'updated', {
           excludeTerminalId: terminalId,

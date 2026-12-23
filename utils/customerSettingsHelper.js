@@ -15,9 +15,10 @@ const GUEST_LOGIN_ENABLED_KEY = 'smart_order_guest_login_enabled';
 
 const BUSINESS_SCOPED_SETTING_KEYS = new Set([GUEST_LOGIN_ENABLED_KEY]);
 
-const DEFAULT_SMART_ORDERING_BASE_URL = 'https://iq-smart-order.vercel.app';
+const DEFAULT_SMART_ORDERING_BASE_URL = 'https://smart-ordering.iqpos.in';
 
 const LEGACY_SMART_ORDERING_HOSTS = new Set([
+  'iq-smart-order.vercel.app',
   'iq-smart-ordering.vercel.app',
   'admin.iqpos.in',
   'localhost',

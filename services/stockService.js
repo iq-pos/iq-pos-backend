@@ -685,6 +685,7 @@ async function getStocksForLocation(
             p.product_type,
             COALESCE(pl.price, 0.00) AS price,
             COALESCE(pl.track_stock, 0) AS track_stock,
+            COALESCE(pl.stock_status, 'InStock') AS stock_status,
             COALESCE(pl.status, 'Active') AS status,
             s.id AS stock_record_id,
             s.stock AS stock_qty,
@@ -734,6 +735,7 @@ async function getStocksForLocation(
             p.product_type,
             COALESCE(pvl.price, COALESCE(pl.price, 0.00)) AS price,
             COALESCE(pvl.track_stock, 0) AS track_stock,
+            COALESCE(pvl.stock_status, COALESCE(pl.stock_status, 'InStock')) AS stock_status,
             COALESCE(pvl.status, COALESCE(pl.status, 'Active')) AS status,
             s.id AS stock_record_id,
             s.stock AS stock_qty,
@@ -759,6 +761,11 @@ async function getStocksForLocation(
     const trackStock = isTrackStockTruthy(r.track_stock);
     const hasStockRecord = r.stock_record_id !== null && r.stock_record_id !== undefined;
     const stock = hasStockRecord ? Number(r.stock_qty) : (trackStock ? 0 : null);
+    const availabilityStatus =
+      String(r.stock_status || '').trim() === 'OutOfStock' ? 'OutOfStock' : 'InStock';
+    const derivedStatus = deriveStockStatus(trackStock, stock ?? 0, hasStockRecord);
+    const effectiveStockStatus =
+      availabilityStatus === 'OutOfStock' ? 'OutOfStock' : derivedStatus;
     return {
       business_id: bId,
       location_id: locId,
@@ -776,7 +783,8 @@ async function getStocksForLocation(
       track_stock: trackStock,
       has_stock_record: hasStockRecord,
       stock,
-      stock_status: deriveStockStatus(trackStock, stock ?? 0, hasStockRecord),
+      stock_status: effectiveStockStatus,
+      availability_status: availabilityStatus,
       status: r.status || 'Active',
       updated_at: r.stock_updated_at || null,
     };
@@ -805,6 +813,7 @@ async function upsertStockRecord(
     stock = undefined,
     adjustment = undefined,
     trackStock = undefined,
+    stockStatus = undefined,
     terminalId = null,
     userId = null,
     notes = null,
@@ -820,9 +829,20 @@ async function upsertStockRecord(
     throw Object.assign(new Error('Valid business_id, location_id, and product_id are required.'), { statusCode: 400 });
   }
 
+  let normalizedRequestedStatus;
+  if (stockStatus !== undefined && stockStatus !== null && String(stockStatus).trim() !== '') {
+    const cleanStatus = String(stockStatus).trim();
+    if (cleanStatus !== 'InStock' && cleanStatus !== 'OutOfStock') {
+      throw Object.assign(new Error('stock_status must be InStock or OutOfStock.'), { statusCode: 400 });
+    }
+    normalizedRequestedStatus = cleanStatus;
+  }
+
   // Verify product (and variation if provided) belongs to business and location
   const [prodRows] = await conn.execute(
-    `SELECT p.id, p.name, p.has_variations, pl.id AS pl_id, COALESCE(pl.track_stock, 0) AS track_stock
+    `SELECT p.id, p.name, p.has_variations, pl.id AS pl_id,
+            COALESCE(pl.track_stock, 0) AS track_stock,
+            COALESCE(pl.stock_status, 'InStock') AS stock_status
      FROM products p
      LEFT JOIN product_locations pl
        ON pl.product_id = p.id AND pl.location_id = ? AND pl.business_id = p.business_id
@@ -839,19 +859,24 @@ async function upsertStockRecord(
   }
 
   let effectiveTrackStock = isTrackStockTruthy(prod.track_stock);
+  let effectiveAvailabilityStatus =
+    String(prod.stock_status || '').trim() === 'OutOfStock' ? 'OutOfStock' : 'InStock';
   let variationLabel = null;
   let sku = null;
 
   if (vId) {
     const [varRows] = await conn.execute(
       `SELECT pv.id, pv.combination_label, pv.sku,
-              pvl.id AS pvl_id, COALESCE(pvl.track_stock, 0) AS track_stock
+              pvl.id AS pvl_id, COALESCE(pvl.track_stock, 0) AS track_stock,
+              COALESCE(pvl.stock_status, COALESCE(pl.stock_status, 'InStock')) AS stock_status
        FROM product_variations pv
+       LEFT JOIN product_locations pl
+         ON pl.product_id = pv.product_id AND pl.location_id = ? AND pl.business_id = pv.business_id
        LEFT JOIN product_variation_locations pvl
          ON pvl.variation_id = pv.id AND pvl.location_id = ? AND pvl.business_id = pv.business_id
        WHERE pv.id = ? AND pv.product_id = ? AND pv.business_id = ? AND pv.is_deleted = 0
        LIMIT 1`,
-      [locId, vId, pId, bId]
+      [locId, locId, vId, pId, bId]
     );
     if (varRows.length === 0) {
       throw Object.assign(new Error('Variation not found for this product and business.'), { statusCode: 404 });
@@ -860,31 +885,72 @@ async function upsertStockRecord(
     variationLabel = vr.combination_label || null;
     sku = vr.sku || null;
     effectiveTrackStock = isTrackStockTruthy(vr.track_stock);
+    effectiveAvailabilityStatus =
+      String(vr.stock_status || '').trim() === 'OutOfStock' ? 'OutOfStock' : 'InStock';
 
-    if (trackStock !== undefined && trackStock !== null) {
+    const trackProvided = trackStock !== undefined && trackStock !== null;
+    const statusProvided = normalizedRequestedStatus !== undefined;
+    if (trackProvided) {
       effectiveTrackStock = isTrackStockTruthy(trackStock);
+    }
+    if (statusProvided) {
+      effectiveAvailabilityStatus = normalizedRequestedStatus;
+    }
+
+    if (trackProvided || statusProvided) {
       if (vr.pvl_id) {
+        const setParts = [];
+        const setVals = [];
+        if (trackProvided) {
+          setParts.push('track_stock = ?');
+          setVals.push(effectiveTrackStock ? 1 : 0);
+        }
+        if (statusProvided) {
+          setParts.push('stock_status = ?');
+          setVals.push(effectiveAvailabilityStatus);
+        }
+        setParts.push('updated_at = NOW()');
+        setVals.push(vr.pvl_id);
         await conn.execute(
-          'UPDATE product_variation_locations SET track_stock = ?, updated_at = NOW() WHERE id = ?',
-          [effectiveTrackStock ? 1 : 0, vr.pvl_id]
+          `UPDATE product_variation_locations SET ${setParts.join(', ')} WHERE id = ?`,
+          setVals
         );
       } else {
         await conn.execute(
           `INSERT INTO product_variation_locations
              (business_id, product_id, variation_id, location_id, price, track_stock, stock_status, status)
-           VALUES (?, ?, ?, ?, 0.00, ?, 'InStock', 'Active')`,
-          [bId, pId, vId, locId, effectiveTrackStock ? 1 : 0]
+           VALUES (?, ?, ?, ?, 0.00, ?, ?, 'Active')`,
+          [bId, pId, vId, locId, effectiveTrackStock ? 1 : 0, effectiveAvailabilityStatus]
         );
       }
     }
   } else {
     const [pBaseRows] = await conn.execute('SELECT sku FROM products WHERE id = ? LIMIT 1', [pId]);
     sku = pBaseRows[0]?.sku || null;
-    if (trackStock !== undefined && trackStock !== null) {
+    const trackProvided = trackStock !== undefined && trackStock !== null;
+    const statusProvided = normalizedRequestedStatus !== undefined;
+    if (trackProvided) {
       effectiveTrackStock = isTrackStockTruthy(trackStock);
+    }
+    if (statusProvided) {
+      effectiveAvailabilityStatus = normalizedRequestedStatus;
+    }
+    if (trackProvided || statusProvided) {
+      const setParts = [];
+      const setVals = [];
+      if (trackProvided) {
+        setParts.push('track_stock = ?');
+        setVals.push(effectiveTrackStock ? 1 : 0);
+      }
+      if (statusProvided) {
+        setParts.push('stock_status = ?');
+        setVals.push(effectiveAvailabilityStatus);
+      }
+      setParts.push('updated_at = NOW()');
+      setVals.push(prod.pl_id);
       await conn.execute(
-        'UPDATE product_locations SET track_stock = ?, updated_at = NOW() WHERE id = ?',
-        [effectiveTrackStock ? 1 : 0, prod.pl_id]
+        `UPDATE product_locations SET ${setParts.join(', ')} WHERE id = ?`,
+        setVals
       );
     }
   }
@@ -963,6 +1029,7 @@ async function upsertStockRecord(
   }
 
   const hasStockRecord = Boolean(existing) || qtyProvided;
+  const derivedStatus = deriveStockStatus(effectiveTrackStock, nextStock, hasStockRecord);
   return {
     business_id: bId,
     location_id: locId,
@@ -974,7 +1041,8 @@ async function upsertStockRecord(
     track_stock: effectiveTrackStock,
     has_stock_record: hasStockRecord,
     stock: hasStockRecord ? nextStock : (effectiveTrackStock ? 0 : null),
-    stock_status: deriveStockStatus(effectiveTrackStock, nextStock, hasStockRecord),
+    stock_status: effectiveAvailabilityStatus === 'OutOfStock' ? 'OutOfStock' : derivedStatus,
+    availability_status: effectiveAvailabilityStatus,
     updated_at: updatedAt,
   };
 }
