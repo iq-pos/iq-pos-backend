@@ -778,6 +778,7 @@
               '<thead>' +
                 '<tr>' +
                   '<th>Product Name</th>' +
+                  '<th class="text-right">Unit Price</th>' +
                   '<th class="text-center">Qty Sold</th>' +
                   '<th class="text-center">Refund Qty</th>' +
                   '<th class="text-center">Net Qty</th>' +
@@ -788,9 +789,22 @@
 
         prods.forEach(function (p) {
           var pAmt = parseFloat(p.net_amount) || 0;
+          var varOpts = Array.isArray(p.variation_options) ? p.variation_options : [];
+          var title = p.parent_product_name || p.product_name;
+          var varHtml = '';
+          if (varOpts.length > 0) {
+            varHtml = '<div style="font-size:11.5px;color:#64748b;margin-top:2px;">' +
+              varOpts.map(function (v) {
+                return escapeHtml(v.attribute_name ? (v.attribute_name + ': ' + v.option_name) : v.option_name);
+              }).join(' • ') + '</div>';
+          } else if (p.variation_label) {
+            varHtml = '<div style="font-size:11.5px;color:#64748b;margin-top:2px;">' + escapeHtml(p.variation_label) + '</div>';
+          }
+          var unitPrice = parseFloat(p.unit_price) || (p.net_qty > 0 ? pAmt / p.net_qty : 0);
           html +=
             '<tr>' +
-              '<td><strong>' + escapeHtml(p.product_name) + '</strong></td>' +
+              '<td><strong>' + escapeHtml(title) + '</strong>' + varHtml + '</td>' +
+              '<td class="text-right">' + formatMoney(unitPrice) + '</td>' +
               '<td class="text-center">' + formatInt(p.qty_sold) + '</td>' +
               '<td class="text-center" style="color: ' + (p.refund_qty > 0 ? '#e11d48' : '#94a3b8') + ';">' + formatInt(p.refund_qty) + '</td>' +
               '<td class="text-center"><strong style="color: #0f172a;">' + formatInt(p.net_qty) + '</strong></td>' +
@@ -803,6 +817,7 @@
               '<tfoot class="report-table-footer">' +
                 '<tr>' +
                   '<td>Subtotal: ' + escapeHtml(cat.category_name) + '</td>' +
+                  '<td></td>' +
                   '<td class="text-center">' + formatInt(cat.total_qty) + '</td>' +
                   '<td class="text-center" style="color: #e11d48;">' + formatInt(cat.total_refund_qty) + '</td>' +
                   '<td class="text-center"><strong>' + formatInt(cat.total_net_qty) + '</strong></td>' +
@@ -977,72 +992,103 @@
           '</table>' +
         '</div>';
 
-      // All Products Flat Continuous Breakdown
-      html +=
-        '<div class="report-section-card" style="margin-top: 20px;">' +
-          '<div class="report-section-head">' +
-            '<h3 class="report-section-title"><span>📋</span> Itemized Product Performance List</h3>' +
-            '<span class="report-section-badge">All Products</span>' +
-          '</div>' +
-          '<table class="report-table">' +
-            '<thead>' +
-              '<tr>' +
-                '<th>Product</th>' +
-                '<th>Category</th>' +
-                '<th class="text-center">Sold Qty</th>' +
-                '<th class="text-center">Refund Qty</th>' +
-                '<th class="text-center">Net Qty</th>' +
-                '<th class="text-right">Net Sales</th>' +
-              '</tr>' +
-            '</thead>' +
-            '<tbody>';
-
-      var allProducts = [];
+      // Category-grouped Products, Variations & Modifiers Breakdown
       cats.forEach(function (cat) {
+        var catAmt = parseFloat(cat.total_amount) || 0;
         var prods = cat.products || [];
+        html +=
+          '<div class="report-category-card" style="margin-top: 20px;">' +
+            '<div class="report-category-header">' +
+              '<div style="display: flex; align-items: center; gap: 8px;">' +
+                '<span style="font-size: 16px;">📁</span>' +
+                '<span>' + escapeHtml(cat.category_name) + '</span>' +
+                '<span class="report-section-badge">' + prods.length + ' items</span>' +
+              '</div>' +
+              '<div style="display: flex; align-items: center; gap: 14px;">' +
+                '<span style="font-size: 12.5px; color: #64748b;">Net Qty: <strong>' + formatInt(cat.total_net_qty) + '</strong></span>' +
+                '<span style="font-size: 14px; font-weight: 800; color: #0f172a;">' + formatMoney(catAmt) + '</span>' +
+                '<span class="badge badge-primary" style="font-size: 11px;">' + cat.percentage_share + '% share</span>' +
+              '</div>' +
+            '</div>' +
+            '<table class="report-table">' +
+              '<thead>' +
+                '<tr>' +
+                  '<th>Product / Variation / Modifiers</th>' +
+                  '<th class="text-center">Sold Qty</th>' +
+                  '<th class="text-center">Refund Qty</th>' +
+                  '<th class="text-center">Net Qty</th>' +
+                  '<th class="text-right">Base</th>' +
+                  '<th class="text-right">Modifiers</th>' +
+                  '<th class="text-right">Combined Total</th>' +
+                '</tr>' +
+              '</thead>' +
+              '<tbody>';
+
         prods.forEach(function (p) {
-          allProducts.push({
-            name: p.product_name,
-            category: cat.category_name,
-            qty_sold: p.qty_sold,
-            refund_qty: p.refund_qty,
-            net_qty: p.net_qty,
-            net_amount: p.net_amount,
+          var varOpts = Array.isArray(p.variation_options) ? p.variation_options : [];
+          var mods = Array.isArray(p.modifiers) ? p.modifiers : [];
+          var title = p.parent_product_name || p.product_name;
+          var varHtml = '';
+          if (varOpts.length > 0) {
+            varHtml = '<div style="font-size:11.5px;color:#64748b;margin-top:2px;">' +
+              varOpts.map(function (v) {
+                return escapeHtml(v.attribute_name ? (v.attribute_name + ': ' + v.option_name) : v.option_name);
+              }).join(' • ') + '</div>';
+          } else if (p.variation_label) {
+            varHtml = '<div style="font-size:11.5px;color:#64748b;margin-top:2px;">' + escapeHtml(p.variation_label) + '</div>';
+          }
+          var modsAmt = p.modifiers_net_amount != null
+            ? (parseFloat(p.modifiers_net_amount) || 0)
+            : mods.reduce(function (s, m) { return s + (parseFloat(m.net_amount != null ? m.net_amount : m.amount) || 0); }, 0);
+          var netAmt = parseFloat(p.net_amount) || 0;
+          var baseAmt = p.base_net_amount != null
+            ? (parseFloat(p.base_net_amount) || 0)
+            : Math.max(0, netAmt - modsAmt);
+          var combined = mods.length > 0 ? (netAmt > 0 ? netAmt : baseAmt + modsAmt) : netAmt;
+
+          html +=
+            '<tr>' +
+              '<td><strong>' + escapeHtml(title) + '</strong>' + varHtml + '</td>' +
+              '<td class="text-center">' + formatInt(p.qty_sold) + '</td>' +
+              '<td class="text-center" style="color: ' + (p.refund_qty > 0 ? '#e11d48' : '#94a3b8') + ';">' + formatInt(p.refund_qty) + '</td>' +
+              '<td class="text-center"><strong>' + formatInt(p.net_qty) + '</strong></td>' +
+              '<td class="text-right">' + formatMoney(baseAmt) + '</td>' +
+              '<td class="text-right">' + formatMoney(modsAmt) + '</td>' +
+              '<td class="text-right"><strong>' + formatMoney(combined) + '</strong></td>' +
+            '</tr>';
+
+          mods.forEach(function (m) {
+            var mAmt = parseFloat(m.net_amount != null ? m.net_amount : m.amount) || 0;
+            var mQty = parseInt(m.qty_sold != null ? m.qty_sold : m.net_qty, 10) || 0;
+            html +=
+              '<tr style="background:#f8fafc;font-size:12px;">' +
+                '<td style="padding-left:28px;color:#475569;">&gt; ' + escapeHtml(m.modifier_name) + '</td>' +
+                '<td class="text-center" style="color:#475569;">' + formatInt(mQty) + '</td>' +
+                '<td class="text-center" style="color:#94a3b8;">0</td>' +
+                '<td class="text-center" style="color:#475569;">' + formatInt(mQty) + '</td>' +
+                '<td class="text-right" style="color:#94a3b8;">—</td>' +
+                '<td class="text-right" style="color:#475569;">' + formatMoney(mAmt) + '</td>' +
+                '<td class="text-right" style="color:#94a3b8;">—</td>' +
+              '</tr>';
           });
         });
-      });
 
-      allProducts.sort(function (a, b) {
-        return (parseFloat(b.net_amount) || 0) - (parseFloat(a.net_amount) || 0);
-      });
-
-      allProducts.forEach(function (p) {
-        var amt = parseFloat(p.net_amount) || 0;
         html +=
-          '<tr>' +
-            '<td><strong>' + escapeHtml(p.name) + '</strong></td>' +
-            '<td><span class="report-section-badge">' + escapeHtml(p.category) + '</span></td>' +
-            '<td class="text-center">' + formatInt(p.qty_sold) + '</td>' +
-            '<td class="text-center" style="color: ' + (p.refund_qty > 0 ? '#e11d48' : '#94a3b8') + ';">' + formatInt(p.refund_qty) + '</td>' +
-            '<td class="text-center"><strong>' + formatInt(p.net_qty) + '</strong></td>' +
-            '<td class="text-right" style="font-weight: 700;">' + formatMoney(amt) + '</td>' +
-          '</tr>';
+              '</tbody>' +
+              '<tfoot class="report-table-footer">' +
+                '<tr>' +
+                  '<td>Subtotal: ' + escapeHtml(cat.category_name) + '</td>' +
+                  '<td class="text-center">' + formatInt(cat.total_qty) + '</td>' +
+                  '<td class="text-center" style="color: #e11d48;">' + formatInt(cat.total_refund_qty) + '</td>' +
+                  '<td class="text-center"><strong>' + formatInt(cat.total_net_qty) + '</strong></td>' +
+                  '<td class="text-right">' + formatMoney(cat.total_base_amount != null ? cat.total_base_amount : catAmt) + '</td>' +
+                  '<td class="text-right">' + formatMoney(cat.total_modifiers_amount || 0) + '</td>' +
+                  '<td class="text-right" style="color: #10b981;"><strong>' + formatMoney(catAmt) + '</strong></td>' +
+                '</tr>' +
+              '</tfoot>' +
+            '</table>' +
+          '</div>';
       });
-
-      html +=
-            '</tbody>' +
-            '<tfoot class="report-table-footer">' +
-              '<tr>' +
-                '<td>Total (' + allProducts.length + ' Items)</td>' +
-                '<td></td>' +
-                '<td class="text-center">' + formatInt(totalQty) + '</td>' +
-                '<td class="text-center" style="color: #e11d48;">' + formatInt(totalRefundQty) + '</td>' +
-                '<td class="text-center"><strong>' + formatInt(totalNetQty) + '</strong></td>' +
-                '<td class="text-right" style="color: #10b981;"><strong>' + formatMoney(totalSales) + '</strong></td>' +
-              '</tr>' +
-            '</tfoot>' +
-          '</table>' +
-        '</div>';
     }
 
     html += '</div>'; // end container

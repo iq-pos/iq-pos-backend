@@ -748,6 +748,77 @@ function parseLegacyInlineModifiers(rawName, netQty, maxLineNet) {
 }
 
 /**
+ * Parses `order_items.variation_options_json` safely into clean `{ attribute_name, option_name }` pairs.
+ */
+function parseVariationOptions(raw) {
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_) {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map((o) => {
+      if (!o || typeof o !== 'object') return null;
+      const optionName = String(o.option_name ?? o.value ?? '').trim();
+      const attrName = String(o.attribute_name ?? o.name ?? '').trim();
+      if (!optionName) return null;
+      return { attribute_name: attrName, option_name: optionName };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Extracts exact variation identity and display metadata from an `order_items` row
+ * without ever losing variation attributes or collapsing distinct variations together.
+ */
+function extractVariationDetails(row, baseName, parentName) {
+  const variationId = row.variation_id != null && Number(row.variation_id) > 0
+    ? Number(row.variation_id)
+    : null;
+  const variationSku = row.variation_sku ? String(row.variation_sku).trim() : null;
+  const variationOptions = parseVariationOptions(row.variation_options_json);
+
+  let variationLabel = '';
+  if (variationOptions.length > 0) {
+    variationLabel = variationOptions
+      .map((o) => (o.attribute_name ? `${o.attribute_name}: ${o.option_name}` : o.option_name))
+      .join(', ');
+  } else if (row.variation_label != null && String(row.variation_label).trim() !== '') {
+    variationLabel = String(row.variation_label).trim();
+  } else if (baseName && parentName && baseName.toLowerCase() !== parentName.toLowerCase()) {
+    const prefix = `${parentName} (`;
+    if (baseName.toLowerCase().startsWith(prefix.toLowerCase()) && baseName.endsWith(')')) {
+      variationLabel = baseName.slice(prefix.length, -1).trim();
+    } else if (baseName.includes('(') && baseName.endsWith(')')) {
+      const openIdx = baseName.lastIndexOf('(');
+      const inside = baseName.slice(openIdx + 1, -1).trim();
+      if (inside) variationLabel = inside;
+    }
+  }
+
+  let variationKey = '';
+  if (variationId) {
+    variationKey = `v:${variationId}`;
+  } else if (variationLabel) {
+    variationKey = `vl:${variationLabel.toLowerCase()}`;
+  }
+
+  return {
+    variationId,
+    variationSku,
+    variationLabel: variationLabel || null,
+    variationOptions,
+    variationKey,
+  };
+}
+
+/**
  * Calculates Product Report & Category Report data (shared structure) in keyset batches.
  */
 async function calculateProductReportData(
@@ -816,10 +887,15 @@ async function calculateProductReportData(
           `SELECT oi.id,
                   oi.order_id,
                   oi.product_id,
+                  oi.variation_id,
+                  oi.variation_label,
+                  oi.variation_sku,
+                  oi.variation_options_json,
                   oi.product_name,
                   oi.quantity,
                   COALESCE(oi.refunded_quantity, 0) AS refunded_quantity,
                   oi.price,
+                  oi.base_price,
                   oi.total
              FROM order_items oi
             WHERE oi.order_id IN (${placeholders})
@@ -861,10 +937,14 @@ async function calculateProductReportData(
           const rawName = String(row.product_name || 'Product');
           const baseName = rawName.split('\n')[0].trim() || 'Product';
           const baseNameLower = baseName.toLowerCase();
+          const strippedName = baseName.includes('(') && baseName.endsWith(')')
+            ? baseName.slice(0, baseName.lastIndexOf('(')).trim().toLowerCase()
+            : baseNameLower;
 
           const matchedProd =
             (pid && productById.get(pid)) ||
             productByName.get(baseNameLower) ||
+            productByName.get(strippedName) ||
             null;
 
           const catId =
@@ -872,9 +952,16 @@ async function calculateProductReportData(
           const catName = matchedProd?.category_name
             ? String(matchedProd.category_name).trim()
             : 'General';
-          const displayName = matchedProd?.name
+          const parentName = matchedProd?.name
             ? String(matchedProd.name).trim()
-            : baseName;
+            : (baseName.includes('(') && baseName.endsWith(')') && (row.variation_id || row.variation_label || row.variation_options_json)
+                ? baseName.slice(0, baseName.lastIndexOf('(')).trim()
+                : baseName);
+
+          const varDetails = extractVariationDetails(row, baseName, parentName);
+          const displayName = varDetails.variationLabel
+            ? `${parentName} (${varDetails.variationLabel})`
+            : parentName;
 
           const qty = Math.max(0, parseInt(row.quantity, 10) || 0);
           const refQty = Math.min(
@@ -894,28 +981,41 @@ async function calculateProductReportData(
               total_refund_qty: 0,
               total_net_qty: 0,
               total_amount: 0,
+              total_base_amount: 0,
+              total_modifiers_amount: 0,
               productsMap: new Map(),
             });
           }
           const catEntry = categoryMap.get(catName);
-          const prodKey =
-            pid && pid > 0 ? `id:${pid}` : `name:${displayName.toLowerCase()}`;
+          const baseProdKey =
+            pid && pid > 0 ? `id:${pid}` : `name:${parentName.toLowerCase()}`;
+          const prodKey = varDetails.variationKey
+            ? `${baseProdKey}|${varDetails.variationKey}`
+            : baseProdKey;
 
           if (!catEntry.productsMap.has(prodKey)) {
             catEntry.productsMap.set(prodKey, {
               product_id: pid,
+              parent_product_name: parentName,
               product_name: displayName,
+              variation_id: varDetails.variationId,
+              variation_sku: varDetails.variationSku,
+              variation_label: varDetails.variationLabel,
+              variation_options: varDetails.variationOptions,
+              last_unit_price: round2(price),
               qty_sold: 0,
               refund_qty: 0,
               net_qty: 0,
               net_amount: 0,
               base_net_amount: 0,
+              modifiers_net_amount: 0,
               _modsMap: new Map(),
             });
             totalProducts += 1;
           }
 
           const prodEntry = catEntry.productsMap.get(prodKey);
+          prodEntry.last_unit_price = round2(price);
           prodEntry.qty_sold += qty;
           prodEntry.refund_qty += refQty;
           prodEntry.net_qty += netQty;
@@ -949,6 +1049,9 @@ async function calculateProductReportData(
           const cappedModsSum = Math.min(lineNet, rawModsSum);
           const lineBaseNet = round2(Math.max(0, lineNet - cappedModsSum));
           prodEntry.base_net_amount = round2(prodEntry.base_net_amount + lineBaseNet);
+          prodEntry.modifiers_net_amount = round2(
+            prodEntry.modifiers_net_amount + cappedModsSum
+          );
 
           if (itemModsList.length > 0) {
             const scaleFactor =
@@ -978,6 +1081,10 @@ async function calculateProductReportData(
           catEntry.total_refund_qty += refQty;
           catEntry.total_net_qty += netQty;
           catEntry.total_amount = round2(catEntry.total_amount + lineNet);
+          catEntry.total_base_amount = round2(catEntry.total_base_amount + lineBaseNet);
+          catEntry.total_modifiers_amount = round2(
+            catEntry.total_modifiers_amount + cappedModsSum
+          );
 
           totalQtySold += qty;
           totalRefundQty += refQty;
@@ -993,14 +1100,24 @@ async function calculateProductReportData(
       const products = Array.from(c.productsMap.values())
         .map((p) => {
           const modifiers = Array.from(p._modsMap.values());
+          const unitPrice = p.net_qty > 0
+            ? round2(p.net_amount / p.net_qty)
+            : p.last_unit_price;
           return {
             product_id: p.product_id,
+            parent_product_name: p.parent_product_name,
             product_name: p.product_name,
+            variation_id: p.variation_id,
+            variation_sku: p.variation_sku,
+            variation_label: p.variation_label,
+            variation_options: p.variation_options,
+            unit_price: unitPrice,
             qty_sold: p.qty_sold,
             refund_qty: p.refund_qty,
             net_qty: p.net_qty,
             net_amount: p.net_amount,
             base_net_amount: p.base_net_amount,
+            modifiers_net_amount: p.modifiers_net_amount,
             modifiers,
           };
         })
@@ -1016,6 +1133,8 @@ async function calculateProductReportData(
         total_refund_qty: c.total_refund_qty,
         total_net_qty: c.total_net_qty,
         total_amount: catTotal,
+        total_base_amount: round2(c.total_base_amount),
+        total_modifiers_amount: round2(c.total_modifiers_amount),
         percentage_share: share,
         products,
       };
