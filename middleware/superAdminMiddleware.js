@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_pos_key_2024';
+const JWT_SECRET = process.env.JWT_SECRET;
 
 function requireSuperAdmin(req, res, next) {
   let token = null;

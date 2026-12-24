@@ -1822,3 +1822,123 @@ tr:hover td {
 
 
 
+
+/* ── Website Enquiries ── */
+.sa-nav-count {
+  margin-left: auto;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 11px;
+  background: #10b981;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.sa-nav-count[hidden] {
+  display: none;
+}
+
+.enq-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.enq-metric {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.enq-metric[aria-pressed='true'] {
+  border-color: var(--primary);
+}
+
+.enq-metric .metric-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.enq-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.enq-date input {
+  color-scheme: dark;
+}
+
+.enq-btn {
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
+.enq-btn:disabled,
+.enq-pagination button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.enq-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.enq-cell {
+  max-width: 260px;
+  overflow-wrap: anywhere;
+}
+
+.enq-status-new { background: rgba(16, 185, 129, 0.15); color: #34d399; }
+.enq-status-contacted { background: rgba(59, 130, 246, 0.15); color: #60a5fa; }
+.enq-status-demo_scheduled { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+.enq-status-won { background: rgba(167, 139, 250, 0.15); color: #c4b5fd; }
+.enq-status-lost { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+
+.enq-pagination {
+  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.enq-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 18px;
+}
+
+.enq-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+}
+
+.enq-notes {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 13.5px;
+  resize: vertical;
+}
+
+#enquiryModal .biz-info-value {
+  overflow-wrap: anywhere;
+}
+
+#enquiryModal .biz-info-value a {
+  color: #34d399;
+}
