@@ -1191,6 +1191,15 @@ async function resolveOrderItemsWithModifiers(
     const raw = rawItems[i] || {};
     const norm = normalizedItems[i];
     const dbProduct = norm.product_id ? productById.get(Number(norm.product_id)) : null;
+    const allowPriceOverride =
+      !isSmartOrder &&
+      (raw.is_price_overridden === true ||
+        raw.is_price_overridden === 1 ||
+        raw.is_price_overridden === 'true') &&
+      raw.price !== undefined &&
+      raw.price !== null &&
+      Number.isFinite(Number(raw.price)) &&
+      Number(raw.price) >= 0;
 
     // Preserve historical snapshots on existing Dine-In open lines
     if (existingOrderId && raw.preserve_snapshot !== false) {
@@ -1279,16 +1288,24 @@ async function resolveOrderItemsWithModifiers(
           ? roundMoney(raw.base_price)
           : roundMoney(dbProduct.price);
 
-      norm.base_price = rawBase;
       norm.modifiers_total = comboModifiersTotal;
       norm.combo_items = comboItemsSnap;
       norm.combo_items_json = comboItemsSnap.length > 0 ? JSON.stringify(comboItemsSnap) : null;
       norm.resolved_modifiers = allResolvedMods;
 
-      // Authoritative price = combo base price + sum of included modifiers
-      if (comboModifiersTotal > 0 || raw.base_price !== undefined || Array.isArray(raw.combo_selections)) {
-        norm.price = roundMoney(norm.base_price + comboModifiersTotal);
+      if (allowPriceOverride) {
+        // POS cashier explicitly overrode the cart line price (never allowed on Smart Ordering).
+        const overriddenPrice = roundMoney(Math.max(0, Number(raw.price)));
+        norm.price = overriddenPrice;
+        norm.base_price = roundMoney(Math.max(0, overriddenPrice - comboModifiersTotal));
         norm.total = roundMoney(norm.price * norm.quantity);
+      } else {
+        norm.base_price = rawBase;
+        // Authoritative price = combo base price + sum of included modifiers
+        if (comboModifiersTotal > 0 || raw.base_price !== undefined || Array.isArray(raw.combo_selections)) {
+          norm.price = roundMoney(norm.base_price + comboModifiersTotal);
+          norm.total = roundMoney(norm.price * norm.quantity);
+        }
       }
       serverSubtotal = roundMoney(serverSubtotal + norm.total);
       continue;
@@ -1395,15 +1412,23 @@ async function resolveOrderItemsWithModifiers(
               ? authoritativeBasePrice
               : roundMoney(norm.price);
 
-      norm.base_price = basePrice;
       norm.modifiers_total = modifiersTotal;
       norm.combo_items = [];
       norm.combo_items_json = null;
       norm.resolved_modifiers = modRes.resolved;
 
-      if (resolvedVarRow || modifiersTotal > 0 || reqMods.length > 0 || raw.base_price !== undefined) {
-        norm.price = roundMoney(basePrice + modifiersTotal);
+      if (allowPriceOverride) {
+        // POS cashier explicitly overrode the cart line price (never allowed on Smart Ordering).
+        const overriddenPrice = roundMoney(Math.max(0, Number(raw.price)));
+        norm.price = overriddenPrice;
+        norm.base_price = roundMoney(Math.max(0, overriddenPrice - modifiersTotal));
         norm.total = roundMoney(norm.price * norm.quantity);
+      } else {
+        norm.base_price = basePrice;
+        if (resolvedVarRow || modifiersTotal > 0 || reqMods.length > 0 || raw.base_price !== undefined) {
+          norm.price = roundMoney(basePrice + modifiersTotal);
+          norm.total = roundMoney(norm.price * norm.quantity);
+        }
       }
     } else {
       // Custom/unlinked line item (no product_id in products table)
