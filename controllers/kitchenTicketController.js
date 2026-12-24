@@ -287,6 +287,7 @@ async function upsertSyncedKitchenTicket(runner = db, {
   requiresKitchenPrep = true,
   directCloseTicket = false,
   kdsSyncWindowMinutes = 15,
+  ignoreSyncWindow = false,
   referenceNowMs = Date.now(),
 }) {
   const execRunner = runner || db;
@@ -325,6 +326,7 @@ async function upsertSyncedKitchenTicket(runner = db, {
   const createdMs = offlineCreatedAt ? new Date(offlineCreatedAt).getTime() : NaN;
   const windowMin = Number.isFinite(Number(kdsSyncWindowMinutes)) ? Number(kdsSyncWindowMinutes) : 15;
   const isOutsideWindow =
+    !ignoreSyncWindow &&
     windowMin > 0 &&
     Number.isFinite(createdMs) &&
     createdMs < (referenceNowMs - windowMin * 60 * 1000);

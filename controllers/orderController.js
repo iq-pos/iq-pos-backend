@@ -2278,13 +2278,16 @@ async function createOrder(req, res) {
               currentOrder = curRows[0];
             }
           } catch (_) {}
+          const tblLabel = /^table\s/i.test(String(tName || '').trim())
+            ? String(tName).trim()
+            : `Table ${tName || tId}`;
           return res.status(409).json({
             success: false,
             code: 'ORDER_CONFLICT',
             reason: tableNewlyOccupied ? 'TABLE_ALREADY_OCCUPIED' : 'STALE_REVISION',
             message: tableNewlyOccupied
-              ? `Table ${tName || tId} is already occupied${existingRow.last_terminal_name ? ` by ${existingRow.last_terminal_name}` : ''} (Order #${existingRow.order_number}).`
-              : `Table ${tName || tId} was updated by another terminal${existingRow.last_terminal_name ? ` (${existingRow.last_terminal_name})` : ''}. Please reload or append your items.`,
+              ? `${tblLabel} is already occupied${existingRow.last_terminal_name ? ` by ${existingRow.last_terminal_name}` : ''} (Order #${existingRow.order_number}).`
+              : `${tblLabel} was updated by another terminal${existingRow.last_terminal_name ? ` (${existingRow.last_terminal_name})` : ''}. Please reload or append your items.`,
             current_order: currentOrder,
           });
         }
@@ -2505,7 +2508,7 @@ async function createOrder(req, res) {
       const newSub = round2(parseFloat(aggRow?.total_sub) || 0);
       const dType = txMeta?.discount_type || 'none';
       const dVal = parseFloat(txMeta?.discount_value) || 0;
-      const newDisc = dType === 'percent'
+      const newDisc = (dType === 'percentage' || dType === 'percent')
         ? round2((newSub * dVal) / 100)
         : (dType === 'fixed' ? round2(Math.min(newSub, dVal)) : round2(parseFloat(txMeta?.discount_amount) || 0));
       const cDisc = round2(parseFloat(txMeta?.coupon_discount_amount) || 0);

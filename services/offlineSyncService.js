@@ -412,6 +412,62 @@ function mergeNonConflictingServerAndOfflineItems({
   };
 }
 
+/**
+ * Combines ALL Primary Terminal items + ALL Sub-Terminal (server) items for an
+ * explicit conflict-resolution Merge Order choice (`6 Primary + 8 Sub = 14`).
+ * Consolidates identical canonical items by summing quantities so there are no
+ * duplicate `order_items` rows, while preserving existing server DB item IDs.
+ */
+function mergeAllPrimaryAndSubItems({
+  serverItemRows = [],
+  rawItems = [],
+}) {
+  const mergedEntries = serverItemRows.map((row) => ({
+    ...row,
+    existing_order_item_id: row.id,
+    original_quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
+    quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
+    price: normalizeSyncItemPrice(row.price, row.quantity, row.total),
+    _qty_incremented: false,
+  }));
+
+  const indexByKey = new Map();
+  for (let i = 0; i < mergedEntries.length; i++) {
+    const key = canonicalSyncItemKey(mergedEntries[i]);
+    if (!indexByKey.has(key)) indexByKey.set(key, i);
+  }
+
+  const addedQueue = [];
+  for (const raw of rawItems || []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const qty = Math.max(0, parseInt(raw.quantity ?? 1, 10) || 0);
+    if (qty <= 0) continue;
+    addedQueue.push({ ...raw, quantity: qty });
+    const key = canonicalSyncItemKey(raw);
+    if (indexByKey.has(key)) {
+      const targetIdx = indexByKey.get(key);
+      mergedEntries[targetIdx].quantity += qty;
+      mergedEntries[targetIdx]._qty_incremented = true;
+    } else {
+      const newEntry = {
+        ...raw,
+        existing_order_item_id: null,
+        original_quantity: 0,
+        quantity: qty,
+        price: normalizeSyncItemPrice(raw.price, raw.quantity, raw.total),
+        _qty_incremented: false,
+      };
+      indexByKey.set(key, mergedEntries.length);
+      mergedEntries.push(newEntry);
+    }
+  }
+
+  return {
+    effectiveMergedInput: mergedEntries,
+    deltaItems: addedQueue,
+  };
+}
+
 async function loadServerOrderItemsWithModifiers(conn, orderId) {
   const [serverItemRows] = await conn.execute(
     'SELECT id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json, product_name, quantity, COALESCE(refunded_quantity, 0) AS refunded_quantity, COALESCE(restored_quantity, 0) AS restored_quantity, price, total, tax_breakdown, notes, product_type, base_price, modifiers_total, combo_items_json FROM order_items WHERE order_id = ? ORDER BY id ASC',
@@ -487,14 +543,18 @@ function diffItemsMinusBase(items = [], baseItems = []) {
 
 function buildConflictOrderPayload(serverRow, serverItems, { rawOrder, rawItems, offlineAddedItems }) {
   const baseList = Array.isArray(rawOrder.base_items) ? rawOrder.base_items : [];
-  const mergePreview = mergeNonConflictingServerAndOfflineItems({
+  const deltaPreview = mergeNonConflictingServerAndOfflineItems({
     serverItemRows: serverItems,
     baseItems: baseList.length > 0 ? baseList : null,
     rawItems,
     offlineAddedItems: baseList.length > 0 ? offlineAddedItems : rawItems,
   });
+  const combinedPreview = mergeAllPrimaryAndSubItems({
+    serverItemRows: serverItems,
+    rawItems,
+  });
   const subAddedItems = diffItemsMinusBase(serverItems, baseList);
-  const primaryAddedItems = mergePreview.deltaItems.map((it) => ({
+  const primaryAddedItems = deltaPreview.deltaItems.map((it) => ({
     product_id: it.product_id ?? null,
     variation_id: it.variation_id ?? null,
     product_name: String(it.product_name || 'Item'),
@@ -515,7 +575,7 @@ function buildConflictOrderPayload(serverRow, serverItems, { rawOrder, rawItems,
     server_order: serverOrderSnapshot,
     primary_item_count: sumItemQuantities(rawItems),
     sub_item_count: sumItemQuantities(serverItems),
-    merged_item_count: sumItemQuantities(mergePreview.effectiveMergedInput),
+    merged_item_count: sumItemQuantities(combinedPreview.effectiveMergedInput),
     primary_added_items: primaryAddedItems,
     sub_added_items: subAddedItems,
   };
@@ -2347,17 +2407,11 @@ async function resolveSyncConflict(req, res) {
     }
 
     const rawItems = Array.isArray(primaryOrder.items) ? primaryOrder.items : [];
-    const baseItems = Array.isArray(primaryOrder.base_items) ? primaryOrder.base_items : null;
-    const offlineAddedItems = Array.isArray(primaryOrder.offline_added_items)
-      ? primaryOrder.offline_added_items
-      : [];
 
     const chosenInputItems = resolution === 'merge'
-      ? mergeNonConflictingServerAndOfflineItems({
+      ? mergeAllPrimaryAndSubItems({
           serverItemRows,
-          baseItems,
           rawItems,
-          offlineAddedItems: baseItems ? offlineAddedItems : rawItems,
         }).effectiveMergedInput
       : rawItems.map((it) => ({
           ...it,
@@ -2666,8 +2720,11 @@ async function resolveSyncConflict(req, res) {
 
     const refreshedItems = await loadServerOrderItemsWithModifiers(conn, serverRow.id);
     const updatedOrder = { ...serverRow, ...updateFields, id: serverRow.id, items: refreshedItems };
+    const resolvedKitchenStatus = isTransactionStatus(statusVal)
+      ? 'KitchenIn'
+      : (statusVal === 'Cancelled' ? 'Closed' : (kdsCfg.direct_close_ticket ? 'Closed' : 'KitchenIn'));
 
-    await upsertSyncedKitchenTicket(conn, {
+    const ticketRes = await upsertSyncedKitchenTicket(conn, {
       orderId: serverRow.id,
       orderNumber: serverRow.order_number,
       clientOrderUuid: updateFields.client_order_uuid,
@@ -2681,13 +2738,16 @@ async function resolveSyncConflict(req, res) {
       notes: primaryOrder.notes || serverRow.notes,
       items: refreshedItems,
       offlineCreatedAt: serverRow.offline_created_at || serverRow.created_at,
+      offlineKitchenStatus: resolvedKitchenStatus,
+      requiresKitchenPrep: statusVal !== 'Cancelled' && refreshedItems.length > 0,
       directCloseTicket: kdsCfg.direct_close_ticket,
       kdsSyncWindowMinutes: kdsCfg.kds_sync_window_minutes,
+      ignoreSyncWindow: isTransactionStatus(statusVal),
     });
 
     await conn.commit();
 
-    // Broadcast resolved order consistently to ALL terminals in this business/location
+    // Broadcast resolved order and KDS ticket consistently to ALL terminals in this business/location
     try {
       const eventPayload = {
         id: serverRow.id,
@@ -2705,10 +2765,8 @@ async function resolveSyncConflict(req, res) {
         grand_total: finalGrandTotalVal,
         item_count: sumItemQuantities(refreshedItems),
       };
-      if (orderLocationId && typeof emitToLocation === 'function') {
-        emitToLocation(businessId, orderLocationId, 'order.updated', eventPayload);
-        if (serverRow.order_type === 'DineIn' && serverRow.table_id) {
-          emitToLocation(businessId, orderLocationId, 'table.updated', {
+      const tablePayload = (serverRow.order_type === 'DineIn' && serverRow.table_id)
+        ? {
             table_id: serverRow.table_id,
             table_name: serverRow.table_name,
             status: isTransactionStatus(statusVal) ? 'Reserved' : 'Available',
@@ -2716,10 +2774,52 @@ async function resolveSyncConflict(req, res) {
             active_order_id: isTransactionStatus(statusVal) ? serverRow.id : null,
             active_order_number: isTransactionStatus(statusVal) ? serverRow.order_number : null,
             revision_number: nextRev,
-          });
+          }
+        : null;
+      const ticketPayload = (ticketRes && ticketRes.ticket_id)
+        ? {
+            ticket_id: ticketRes.ticket_id,
+            order_id: serverRow.id,
+            order_number: serverRow.order_number,
+            order_type: serverRow.order_type,
+            business_id: businessId,
+            location_id: orderLocationId,
+            table_id: serverRow.table_id,
+            table_name: serverRow.table_name,
+            customer_name: updateFields.customer_name || null,
+            notes: primaryOrder.notes || serverRow.notes || null,
+            kitchen_ticket_status: ticketRes.kitchen_ticket_status || resolvedKitchenStatus,
+            items: Array.isArray(ticketRes.items) && ticketRes.items.length > 0
+              ? ticketRes.items
+              : refreshedItems,
+            void_items: Array.isArray(ticketRes.void_items) ? ticketRes.void_items : [],
+            grand_total: finalGrandTotalVal,
+            pos_order_status: statusVal,
+            created_at: ticketRes.created_at || new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          }
+        : null;
+      const ticketEventName =
+        ticketPayload && ticketPayload.kitchen_ticket_status === 'Closed'
+          ? 'kitchen_ticket_closed'
+          : 'kitchen_ticket_updated';
+
+      if (orderLocationId && typeof emitToLocation === 'function') {
+        emitToLocation(businessId, orderLocationId, 'order.updated', eventPayload);
+        if (tablePayload) {
+          emitToLocation(businessId, orderLocationId, 'table.updated', tablePayload);
+        }
+        if (ticketPayload) {
+          emitToLocation(businessId, orderLocationId, ticketEventName, ticketPayload);
         }
       } else {
         emitToBusiness(businessId, 'order.updated', eventPayload);
+        if (tablePayload) {
+          emitToBusiness(businessId, 'table.updated', tablePayload);
+        }
+        if (ticketPayload) {
+          emitToBusiness(businessId, ticketEventName, ticketPayload);
+        }
       }
     } catch (emitErr) {
       console.warn('[resolveSyncConflict] socket emit warning:', emitErr.message);
@@ -2752,5 +2852,6 @@ module.exports = {
   resolveSyncConflict,
   // Exported for targeted unit verification
   mergeNonConflictingServerAndOfflineItems,
+  mergeAllPrimaryAndSubItems,
   buildConflictOrderPayload,
 };
