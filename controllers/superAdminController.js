@@ -5,8 +5,7 @@ const { JWT_SECRET } = require('../middleware/superAdminMiddleware');
 const { toDateString, isExpired } = require('../utils/license');
 const { deactivateSalesCommissionConfig } = require('../services/commissionService');
 const { deactivateProductBasedTaxSetting } = require('../utils/taxHelper');
-
-const SECRET_REGISTRATION_KEY = '9025420000';
+const { isValidRegistrationKey } = require('../utils/securityConfig');
 
 /**
  * POST /api/superadmin/register
@@ -17,7 +16,7 @@ async function registerSuperAdmin(req, res) {
     const { secret_key, username, password } = req.body;
 
     // 1. Strict secret key validation
-    if (!secret_key || String(secret_key).trim() !== SECRET_REGISTRATION_KEY) {
+    if (!isValidRegistrationKey(secret_key)) {
       return res.status(403).json({
         success: false,
         message: 'Invalid secret registration key. Access denied.',
