@@ -439,8 +439,8 @@ function createRunner() {
       if (/UPDATE order_item_modifiers SET total_quantity/i.test(s)) {
         const [q1, q2, oiId] = params;
         for (const m of mem.orderItemModifiers.filter((x) => Number(x.order_item_id) === Number(oiId))) {
-          m.total_quantity = Number(m.per_unit_quantity || 1) * Number(q1);
-          m.total_price = Math.round(Number(m.unit_price || 0) * Number(m.per_unit_quantity || 1) * Number(q2) * 100) / 100;
+          m.total_quantity = Number(m.quantity ?? m.per_unit_quantity ?? 1) * Number(q1);
+          m.total_price = Math.round(Number(m.unit_price || 0) * Number(m.quantity ?? m.per_unit_quantity ?? 1) * Number(q2) * 100) / 100;
         }
         return [{ affectedRows: 1 }];
       }
@@ -662,7 +662,7 @@ async function run() {
   // 1D: Non-conflicting open Dine-In order with existing modifier -> Primary adds Pizza (200) and closes order
   mem.transactions.push({ id: 5004, business_id: BIZ, location_id: LOC_ID, order_number: 'ORD-MERGE1', order_type: 'DineIn', order_status: 'KitchenIn', table_id: 4, table_name: 'T4', revision_number: 1, last_terminal_id: 1, last_terminal_name: 'Term-1', subtotal: 240, grand_total: 252 });
   mem.orderItems.push({ id: 8005, order_id: 5004, business_id: BIZ, product_id: 1, product_name: 'Classic Burger', product_type: 'normal', base_price: 100, modifiers_total: 20, price: 120, quantity: 2, total: 240 });
-  mem.orderItemModifiers.push({ id: 30001, order_item_id: 8005, modifier_id: 55, modifier_name: 'Extra Cheese', unit_price: 20, per_unit_quantity: 1, total_quantity: 2, total_price: 40 });
+  mem.orderItemModifiers.push({ id: 30001, order_item_id: 8005, modifier_id: 55, modifier_name: 'Extra Cheese', unit_price: 20, quantity: 1, total_quantity: 2, total_price: 40 });
   mem.kitchenTickets.push({ id: ++mem.nextTicketId, order_id: 5004, business_id: BIZ, location_id: LOC_ID, order_number: 'ORD-MERGE1', kitchen_ticket_status: 'KitchenIn', items: JSON.stringify([{ product_id: 1, product_name: 'Classic Burger', quantity: 2, price: 120, total: 240 }]) });
 
   const req1Call = mockReqRes({

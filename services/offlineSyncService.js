@@ -497,8 +497,8 @@ async function loadServerOrderItemsWithModifiers(conn, orderId) {
           modifier_id: m.modifier_id != null ? Number(m.modifier_id) : null,
           modifier_name: m.modifier_name,
           unit_price: round2(m.unit_price || 0),
-          per_unit_quantity: parseInt(m.per_unit_quantity ?? 1, 10) || 1,
-          quantity: parseInt(m.per_unit_quantity ?? 1, 10) || 1,
+          per_unit_quantity: Math.max(1, parseInt(m.quantity ?? m.per_unit_quantity ?? 1, 10) || 1),
+          quantity: Math.max(1, parseInt(m.quantity ?? m.per_unit_quantity ?? 1, 10) || 1),
         });
       }
       for (const row of serverItemRows) {
@@ -543,18 +543,14 @@ function diffItemsMinusBase(items = [], baseItems = []) {
 
 function buildConflictOrderPayload(serverRow, serverItems, { rawOrder, rawItems, offlineAddedItems }) {
   const baseList = Array.isArray(rawOrder.base_items) ? rawOrder.base_items : [];
-  const deltaPreview = mergeNonConflictingServerAndOfflineItems({
+  const mergePreview = mergeNonConflictingServerAndOfflineItems({
     serverItemRows: serverItems,
     baseItems: baseList.length > 0 ? baseList : null,
     rawItems,
     offlineAddedItems: baseList.length > 0 ? offlineAddedItems : rawItems,
   });
-  const combinedPreview = mergeAllPrimaryAndSubItems({
-    serverItemRows: serverItems,
-    rawItems,
-  });
   const subAddedItems = diffItemsMinusBase(serverItems, baseList);
-  const primaryAddedItems = deltaPreview.deltaItems.map((it) => ({
+  const primaryAddedItems = mergePreview.deltaItems.map((it) => ({
     product_id: it.product_id ?? null,
     variation_id: it.variation_id ?? null,
     product_name: String(it.product_name || 'Item'),
@@ -575,7 +571,7 @@ function buildConflictOrderPayload(serverRow, serverItems, { rawOrder, rawItems,
     server_order: serverOrderSnapshot,
     primary_item_count: sumItemQuantities(rawItems),
     sub_item_count: sumItemQuantities(serverItems),
-    merged_item_count: sumItemQuantities(combinedPreview.effectiveMergedInput),
+    merged_item_count: sumItemQuantities(mergePreview.effectiveMergedInput),
     primary_added_items: primaryAddedItems,
     sub_added_items: subAddedItems,
   };
@@ -1218,7 +1214,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           `UPDATE \`${sourceTable}\`
               SET client_order_uuid = ?, offline_order_number = COALESCE(?, offline_order_number), offline_created_at = COALESCE(?, offline_created_at),
                   order_status = ?, payment_status = ?, payment_method = ?, cash_shift_id = COALESCE(?, cash_shift_id),
-                  pax = ?, customer_id = ?, customer_name = ?, customer_phone = ?,
+                  pax = ?, customer_id = ?,
                   subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
                   applied_coupon_id = ?, applied_coupon_code = ?, coupon_discount_amount = ?,
                   coupon_before_gst_amount = ?, coupon_after_gst_amount = ?, coupon_deduction_mode = ?, applied_coupons_json = ?,
@@ -1231,7 +1227,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           [
             updateFields.client_order_uuid, updateFields.offline_order_number, updateFields.offline_created_at,
             updateFields.order_status, updateFields.payment_status, updateFields.payment_method, updateFields.cash_shift_id,
-            updateFields.pax, updateFields.customer_id, updateFields.customer_name, updateFields.customer_phone,
+            updateFields.pax, updateFields.customer_id,
             updateFields.subtotal, updateFields.discount_type, updateFields.discount_value, updateFields.discount_amount,
             updateFields.applied_coupon_id, updateFields.applied_coupon_code, updateFields.coupon_discount_amount,
             updateFields.coupon_before_gst_amount, updateFields.coupon_after_gst_amount, updateFields.coupon_deduction_mode, updateFields.applied_coupons_json,
@@ -1284,7 +1280,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
               [nextQty, nextTotal, nextSnapStr, existingItemId]
             );
             await conn.execute(
-              'UPDATE order_item_modifiers SET total_quantity = per_unit_quantity * ?, total_price = ROUND(unit_price * per_unit_quantity * ?, 2) WHERE order_item_id = ?',
+              'UPDATE order_item_modifiers SET total_quantity = quantity * ?, total_price = ROUND(unit_price * quantity * ?, 2) WHERE order_item_id = ?',
               [nextQty, nextQty, existingItemId]
             );
           } else if (nextSnapStr && nextSnapStr !== prevSnapStr) {
@@ -2407,11 +2403,17 @@ async function resolveSyncConflict(req, res) {
     }
 
     const rawItems = Array.isArray(primaryOrder.items) ? primaryOrder.items : [];
+    const baseItems = Array.isArray(primaryOrder.base_items) ? primaryOrder.base_items : null;
+    const offlineAddedItems = Array.isArray(primaryOrder.offline_added_items)
+      ? primaryOrder.offline_added_items
+      : [];
 
     const chosenInputItems = resolution === 'merge'
-      ? mergeAllPrimaryAndSubItems({
+      ? mergeNonConflictingServerAndOfflineItems({
           serverItemRows,
+          baseItems: baseItems && baseItems.length > 0 ? baseItems : null,
           rawItems,
+          offlineAddedItems: baseItems && baseItems.length > 0 ? offlineAddedItems : rawItems,
         }).effectiveMergedInput
       : rawItems.map((it) => ({
           ...it,
@@ -2589,7 +2591,7 @@ async function resolveSyncConflict(req, res) {
       await conn.execute(
         `UPDATE \`${sourceTable}\`
             SET client_order_uuid = ?, order_status = ?, payment_status = ?, payment_method = ?,
-                cash_shift_id = COALESCE(?, cash_shift_id), pax = ?, customer_id = ?, customer_name = ?, customer_phone = ?,
+                cash_shift_id = COALESCE(?, cash_shift_id), pax = ?, customer_id = ?,
                 subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
                 tax_group_id = ?, tax_group_name = ?, tax_percentage = ?, tax_amount = ?, tax_breakdown = ?,
                 grand_total = ?, original_amount = ?, round_off_amount = ?, payable_amount = ?,
@@ -2599,7 +2601,7 @@ async function resolveSyncConflict(req, res) {
           WHERE id = ?`,
         [
           updateFields.client_order_uuid, updateFields.order_status, updateFields.payment_status, updateFields.payment_method,
-          updateFields.cash_shift_id, updateFields.pax, updateFields.customer_id, updateFields.customer_name, updateFields.customer_phone,
+          updateFields.cash_shift_id, updateFields.pax, updateFields.customer_id,
           updateFields.subtotal, updateFields.discount_type, updateFields.discount_value, updateFields.discount_amount,
           updateFields.tax_group_id, updateFields.tax_group_name, updateFields.tax_percentage, updateFields.tax_amount, updateFields.tax_breakdown,
           updateFields.grand_total, updateFields.original_amount, updateFields.round_off_amount, updateFields.payable_amount,
@@ -2648,7 +2650,7 @@ async function resolveSyncConflict(req, res) {
             [nextQty, round2(item.total), nextSnapStr, existingItemId]
           );
           await conn.execute(
-            'UPDATE order_item_modifiers SET total_quantity = per_unit_quantity * ?, total_price = ROUND(unit_price * per_unit_quantity * ?, 2) WHERE order_item_id = ?',
+            'UPDATE order_item_modifiers SET total_quantity = quantity * ?, total_price = ROUND(unit_price * quantity * ?, 2) WHERE order_item_id = ?',
             [nextQty, nextQty, existingItemId]
           );
         }
