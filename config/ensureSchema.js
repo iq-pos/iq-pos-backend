@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const db = require('./db');
 const { syncLegacyModifiersToProductSet } = require('../utils/modifierHelper');
 
@@ -999,6 +1001,22 @@ async function ensureSuperAdminSchema() {
     }
   } catch (error) {
     console.error('⚠️  ensureSuperAdminSchema failed:', error.message);
+  }
+}
+
+/** Website demo and quote enquiries. Mirrors migrations/create_enquiries.sql. */
+async function ensureEnquiriesSchema() {
+  try {
+    if (!(await tableExists('enquiries'))) {
+      const sql = fs.readFileSync(
+        path.join(__dirname, '..', 'migrations', 'create_enquiries.sql'),
+        'utf8'
+      );
+      await db.query(sql);
+      console.log('🛠️  Created table enquiries for website enquiries');
+    }
+  } catch (error) {
+    console.error('⚠️  ensureEnquiriesSchema failed:', error.message);
   }
 }
 
@@ -5476,6 +5494,7 @@ module.exports = {
   ensureReportGenerationJobsSchema,
   ensureSuperAdminSchema,
   ensureEmailSendersSchema,
+  ensureEnquiriesSchema,
   ensureRefundSchema,
   ensureCashFloatSchema,
   ensureCouponSchema,
