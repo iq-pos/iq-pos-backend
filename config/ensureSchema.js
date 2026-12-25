@@ -4787,6 +4787,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
     ['kds_sync_window_minutes', '15', 0],
     ['direct_close_ticket', 'true', 0],
     ['product_based_tax_enabled', 'false', 0],
+    ['tax_percentage', '0', 0],
   ];
 
   // Preserve any pre-existing location_id=0 settings before filling remaining defaults

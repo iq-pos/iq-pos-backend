@@ -1743,7 +1743,7 @@ async function createOrder(req, res) {
       items = [],
       discount_type = 'none',
       discount_value = 0,
-      tax_percentage = 5.0,
+      tax_percentage = 0.0,
       order_status = 'Pending',
       floor_id = null,
       floor_name = null,
@@ -2280,7 +2280,7 @@ async function createOrder(req, res) {
               });
               currentOrder = curRows[0];
             }
-          } catch (_) {}
+          } catch (_) { }
           const tblLabel = /^table\s/i.test(String(tName || '').trim())
             ? String(tName).trim()
             : `Table ${tName || tId}`;
@@ -2416,7 +2416,7 @@ async function createOrder(req, res) {
         coupon_after_gst_amount: couponAfterGstAmt,
         coupon_deduction_mode: couponDeductionMode,
         applied_coupons_json: appliedCouponsJson,
-        payment_status: (req.body?.payment_status === 'Unpaid' || statusVal === 'Pending') ? 'Unpaid' : 'Paid',
+        payment_status: (req.body?.payment_status === 'Unpaid' || req.body?.payment_status === 'Pending' || statusVal === 'Pending') ? 'Pending' : 'Paid',
         order_status: statusVal,
         floor_id: fId,
         floor_name: fName,
@@ -2912,7 +2912,7 @@ async function createOrder(req, res) {
         round_off_type: roTypeVal,
         round_off_value: roStepVal,
         order_status: statusVal,
-        payment_status: (req.body?.payment_status === 'Unpaid' || statusVal === 'Pending') ? 'Unpaid' : 'Paid',
+        payment_status: (req.body?.payment_status === 'Unpaid' || req.body?.payment_status === 'Pending' || statusVal === 'Pending') ? 'Pending' : 'Paid',
         order_type: typeVal,
         table_id: tId,
         table_name: tName,
@@ -3378,7 +3378,7 @@ async function deleteOrderById(req, res) {
       try {
         const [tblLocRows] = await conn.execute('SELECT location_id FROM tables WHERE id = ? LIMIT 1', [order.table_id]);
         if (tblLocRows[0]?.location_id) resolvedDeleteLocId = tblLocRows[0].location_id;
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Restore any active un-restored stock before permanently removing order
@@ -3398,8 +3398,8 @@ async function deleteOrderById(req, res) {
         const rem = Math.max(
           0,
           (parseInt(it.quantity, 10) || 0) -
-            (parseInt(it.refunded_quantity, 10) || 0) -
-            (parseInt(it.restored_quantity, 10) || 0)
+          (parseInt(it.refunded_quantity, 10) || 0) -
+          (parseInt(it.restored_quantity, 10) || 0)
         );
         if (rem > 0) {
           restorableItems.push({
@@ -3744,7 +3744,7 @@ async function updateOrderStatus(req, res) {
     let nextDiscountType = orderRow.discount_type || 'none';
     let nextDiscountValue = round2(orderRow.discount_value);
     let nextDiscountAmount = round2(orderRow.discount_amount);
-    const nextTaxPct = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 5.0;
+    const nextTaxPct = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 0.0;
     let nextTaxAmount = round2(orderRow.tax_amount);
     let nextGrandTotal = round2(orderRow.grand_total);
     let nextAppliedCouponId = orderRow.applied_coupon_id || null;
@@ -3764,7 +3764,7 @@ async function updateOrderStatus(req, res) {
     let nextItemTaxBreakdowns = null;
     let nextTaxGroupId = orderRow.tax_group_id ?? null;
     let nextTaxGroupName = orderRow.tax_group_name ?? null;
-    let nextTaxPercentage = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 5.0;
+    let nextTaxPercentage = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 0.0;
     let nextTaxBreakdownJson = orderRow.tax_breakdown
       ? (typeof orderRow.tax_breakdown === 'string' ? orderRow.tax_breakdown : JSON.stringify(orderRow.tax_breakdown))
       : null;
@@ -3898,12 +3898,12 @@ async function updateOrderStatus(req, res) {
           featureState: updateProductTaxState,
           items: enrichedUpdateItems,
         } = hasItems
-          ? await enrichItemsWithProductTax(conn, orderBusinessId, orderLocationId, itemCalcInputs, {
+            ? await enrichItemsWithProductTax(conn, orderBusinessId, orderLocationId, itemCalcInputs, {
               existingItemSnapshotsByKey: new Map(
                 orderItemRows.map((oi) => [Number(oi.id), oi.tax_breakdown])
               ),
             })
-          : { featureState: { product_based_tax_enabled: false }, items: [] };
+            : { featureState: { product_based_tax_enabled: false }, items: [] };
         const hasPreservedProductWise = enrichedUpdateItems.some((it) => it.product_tax_enabled);
         let fallbackPctForCalc = nextTaxPct;
         if (hasPreservedProductWise || updateProductTaxState.product_based_tax_enabled) {
@@ -4275,8 +4275,8 @@ async function updateOrderStatus(req, res) {
         const qtyRemaining = Math.max(
           0,
           (parseInt(item.quantity, 10) || 0) -
-            (parseInt(item.refunded_quantity, 10) || 0) -
-            (parseInt(item.restored_quantity, 10) || 0)
+          (parseInt(item.refunded_quantity, 10) || 0) -
+          (parseInt(item.restored_quantity, 10) || 0)
         );
         if (qtyRemaining > 0) {
           restorableItems.push({
@@ -4706,8 +4706,8 @@ async function claimKitchenPrint(req, res) {
       message: claimed
         ? 'Kitchen print claimed.'
         : (hasFreshClaim
-            ? 'Another terminal is printing this order right now.'
-            : 'Kitchen copy has already been printed for this order.'),
+          ? 'Another terminal is printing this order right now.'
+          : 'Kitchen copy has already been printed for this order.'),
     });
   } catch (error) {
     if (conn) {
@@ -5283,7 +5283,7 @@ async function getActiveOrderByTable(req, res) {
         if (tRows.length > 0 && tRows[0].status) {
           tableStatus = String(tRows[0].status);
         }
-      } catch (_) {}
+      } catch (_) { }
       return res.status(200).json({
         success: true,
         has_active_order: false,
@@ -5456,7 +5456,7 @@ async function appendItemsToTableOrder(req, res) {
       req.body.order_status = firstIsPayAtCounter ? 'Pending' : 'KitchenIn';
       if (firstIsPayAtCounter) {
         req.body.payment_method = 'Pay at Counter';
-        req.body.payment_status = 'Unpaid';
+        req.body.payment_status = 'Pending';
       }
       req.body.order_source = 'Smart Ordering';
       req.body.channel = 'Smart Ordering';
@@ -5928,7 +5928,7 @@ async function appendItemsToTableOrder(req, res) {
           location_id: orderLocationId,
           updates: appendUpdatedStocks,
         });
-      } catch (_) {}
+      } catch (_) { }
     }
 
     emitToBusiness(bId, 'table.updated', {
@@ -6025,7 +6025,7 @@ async function appendItemsToTableOrder(req, res) {
     });
   } catch (error) {
     if (appendConn) {
-      try { await appendConn.rollback(); } catch (_) {}
+      try { await appendConn.rollback(); } catch (_) { }
     }
     if (error instanceof stockService.InsufficientStockError) {
       return res.status(error.statusCode || 409).json(error.toPayload());
@@ -6132,7 +6132,7 @@ async function createTakeawayOrder(req, res) {
     if (isPayAtCounter) {
       req.body.payment_method = 'Pay at Counter';
       req.body.order_status = 'Pending';
-      req.body.payment_status = 'Unpaid';
+      req.body.payment_status = 'Pending';
     } else {
       req.body.order_status = 'Completed';
       req.body.payment_status = 'Paid';
@@ -6150,7 +6150,7 @@ async function createTakeawayOrder(req, res) {
   if (isPayAtCounter) {
     req.body.payment_method = 'Pay at Counter';
     req.body.order_status = 'Pending';
-    req.body.payment_status = 'Unpaid';
+    req.body.payment_status = 'Pending';
   } else {
     req.body.order_status = 'Completed';
     req.body.payment_status = 'Paid';

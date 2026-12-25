@@ -560,7 +560,7 @@ async function syncSettings(req, res) {
     settingsObj[QR_ORDER_TYPE_KEY] = String(qrOrderType);
 
     const parsedTax = parseFloat(settingsObj.tax_percentage);
-    const taxPercentage = Number.isFinite(parsedTax) ? parsedTax : 5.0;
+    const taxPercentage = Number.isFinite(parsedTax) ? parsedTax : 0.0;
 
     const [
       taxes,
