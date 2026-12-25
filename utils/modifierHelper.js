@@ -12,7 +12,152 @@ const MODIFIER_SET_OVERRIDE_COLS = ['min_selection', 'max_selection', 'status'];
 function roundMoney(value) {
   const n = Number(value || 0);
   if (!Number.isFinite(n)) return 0;
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+  const r = Math.round((n + (n >= 0 ? 1e-9 : -1e-9)) * 100) / 100;
+  return r === 0 ? 0 : r;
+}
+
+/**
+ * Distributes `targetUnitPrice` proportionally across `originalBasePrice` and
+ * every modifier in `resolvedModifiers`, absorbing any 1-paisa rounding
+ * remainder into the base price (or largest qty=1 modifier when base is 0)
+ * so `basePrice + sum(unit_price * quantity) === targetUnitPrice`.
+ */
+function allocateProportionalItemPrice({
+  originalBasePrice = 0,
+  resolvedModifiers = [],
+  targetUnitPrice = 0,
+} = {}) {
+  const base0 = Number.isFinite(Number(originalBasePrice)) && Number(originalBasePrice) > 0
+    ? roundMoney(originalBasePrice)
+    : 0;
+  const target = Number.isFinite(Number(targetUnitPrice)) && Number(targetUnitPrice) > 0
+    ? roundMoney(targetUnitPrice)
+    : 0;
+  const mods = Array.isArray(resolvedModifiers) ? resolvedModifiers : [];
+  const safeQtys = mods.map((m) => Math.max(1, parseInt(m?.quantity, 10) || 1));
+  const safeUnits0 = mods.map((m) => {
+    const raw = Number(m?.unit_price);
+    return Number.isFinite(raw) && raw > 0 ? roundMoney(raw) : 0;
+  });
+
+  if (target <= 0) {
+    return {
+      basePrice: 0,
+      modifierUnitPrices: mods.map(() => 0),
+      modifiersTotal: 0,
+      unitTotal: 0,
+      ratio: 0,
+    };
+  }
+
+  let modsSum0 = 0;
+  for (let i = 0; i < mods.length; i += 1) {
+    modsSum0 = roundMoney(modsSum0 + roundMoney(safeUnits0[i] * safeQtys[i]));
+  }
+  const total0 = roundMoney(base0 + modsSum0);
+
+  if (total0 <= 0) {
+    return {
+      basePrice: target,
+      modifierUnitPrices: mods.map(() => 0),
+      modifiersTotal: 0,
+      unitTotal: target,
+      ratio: 0,
+    };
+  }
+
+  const ratio = target / total0;
+  let base1 = roundMoney(base0 * ratio);
+  const modUnits1 = safeUnits0.map((u) => roundMoney(u * ratio));
+
+  const computeModsSum = (units) => {
+    let sum = 0;
+    for (let i = 0; i < units.length; i += 1) {
+      sum = roundMoney(sum + roundMoney(units[i] * safeQtys[i]));
+    }
+    return sum;
+  };
+
+  let modsSum1 = computeModsSum(modUnits1);
+  const diff = roundMoney(target - roundMoney(base1 + modsSum1));
+
+  if (Math.abs(diff) >= 0.005) {
+    if (base0 > 0 && roundMoney(base1 + diff) >= 0) {
+      base1 = roundMoney(base1 + diff);
+    } else {
+      let bestIdx = -1;
+      let bestAmount = -1;
+      for (let i = 0; i < modUnits1.length; i += 1) {
+        if (safeQtys[i] !== 1) continue;
+        const candidate = roundMoney(modUnits1[i] + diff);
+        if (candidate < 0) continue;
+        if (modUnits1[i] > bestAmount) {
+          bestAmount = modUnits1[i];
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        modUnits1[bestIdx] = roundMoney(modUnits1[bestIdx] + diff);
+        modsSum1 = computeModsSum(modUnits1);
+      } else if (roundMoney(base1 + diff) >= 0) {
+        base1 = roundMoney(base1 + diff);
+      }
+    }
+  }
+
+  return {
+    basePrice: base1,
+    modifierUnitPrices: modUnits1,
+    modifiersTotal: modsSum1,
+    unitTotal: roundMoney(base1 + modsSum1),
+    ratio,
+  };
+}
+
+/**
+ * Rewrites inline `(+₹5.00)` / `(+Rs 5.00)` modifier price tags inside a
+ * multiline `product_name` string so legacy single-string views stay aligned
+ * with proportionally adjusted `resolved_modifiers`.
+ */
+function rewriteOrderItemNameModifierPrices(productName, resolvedModifiers = []) {
+  const text = String(productName || '');
+  if (!text.includes('\n') || !Array.isArray(resolvedModifiers) || resolvedModifiers.length === 0) {
+    return text;
+  }
+  const priceTagRe = /\s*\(\+\s*([^\d\s)]*)\s*\d+(?:,\d{3})*(?:\.\d+)?\s*\)\s*$/;
+  const lines = text.split(/\r?\n/);
+  const used = new Set();
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('>')) continue;
+    const match = line.match(priceTagRe);
+    if (!match) continue;
+    const currencyPrefix = (match[1] || '₹').trim() || '₹';
+    const stripped = trimmed.replace(priceTagRe, '').replace(/^[•*]\s*/, '').trim();
+    const cleanedName = stripped
+      .replace(/\s*\(x\d+\)\s*$/i, '')
+      .replace(/\s+x\d+\s*$/i, '')
+      .trim()
+      .toLowerCase();
+
+    const mIdx = resolvedModifiers.findIndex((m, idx) => {
+      if (used.has(idx)) return false;
+      return String(m?.modifier_name || '').trim().toLowerCase() === cleanedName;
+    });
+    if (mIdx < 0) continue;
+    used.add(mIdx);
+
+    const mod = resolvedModifiers[mIdx];
+    const qty = Math.max(1, parseInt(mod.quantity, 10) || 1);
+    const totalPerParent = roundMoney(roundMoney(mod.unit_price) * qty);
+    const basePart = line.replace(priceTagRe, '');
+    lines[i] = totalPerParent > 0
+      ? `${basePart} (+${currencyPrefix}${totalPerParent.toFixed(2)})`
+      : basePart;
+  }
+  return lines.join('\n');
 }
 
 function normalizeStatus(status) {
@@ -1284,7 +1429,10 @@ async function resolveOrderItemsWithModifiers(
       }
 
       const rawBase =
-        raw.base_price !== undefined && raw.base_price !== null && Number.isFinite(Number(raw.base_price))
+        !isSmartOrder &&
+        raw.base_price !== undefined &&
+        raw.base_price !== null &&
+        Number.isFinite(Number(raw.base_price))
           ? roundMoney(raw.base_price)
           : roundMoney(dbProduct.price);
 
@@ -1295,10 +1443,57 @@ async function resolveOrderItemsWithModifiers(
 
       if (allowPriceOverride) {
         // POS cashier explicitly overrode the cart line price (never allowed on Smart Ordering).
+        // Distribute target price proportionally across combo base price + all included modifiers.
         const overriddenPrice = roundMoney(Math.max(0, Number(raw.price)));
-        norm.price = overriddenPrice;
-        norm.base_price = roundMoney(Math.max(0, overriddenPrice - comboModifiersTotal));
+        const origBase =
+          raw.original_base_price !== undefined &&
+          raw.original_base_price !== null &&
+          Number.isFinite(Number(raw.original_base_price)) &&
+          Number(raw.original_base_price) >= 0
+            ? roundMoney(raw.original_base_price)
+            : roundMoney(dbProduct.price);
+        const origModsForAlloc = allResolvedMods.map((m) => {
+          const matchingComboSel = reqComboSelections.find(
+            (cs) =>
+              m.included_product_id != null &&
+              parseInt(cs?.included_product_id ?? cs?.product_id, 10) ===
+                Number(m.included_product_id)
+          );
+          const candidateReqMods = matchingComboSel && Array.isArray(matchingComboSel.modifiers)
+            ? matchingComboSel.modifiers
+            : reqComboSelections.flatMap((cs) => (Array.isArray(cs?.modifiers) ? cs.modifiers : []));
+          const reqMatch = candidateReqMods.find(
+            (rm) =>
+              (m.modifier_id &&
+                parseInt(rm?.modifier_id, 10) === Number(m.modifier_id) &&
+                (!m.modifier_set_id ||
+                  !rm?.modifier_set_id ||
+                  parseInt(rm.modifier_set_id, 10) === Number(m.modifier_set_id))) ||
+              String(rm?.modifier_name ?? rm?.name ?? '').trim().toLowerCase() ===
+                String(m.modifier_name || '').trim().toLowerCase()
+          );
+          const origUnit =
+            reqMatch?.original_unit_price !== undefined &&
+            reqMatch?.original_unit_price !== null &&
+            Number.isFinite(Number(reqMatch.original_unit_price)) &&
+            Number(reqMatch.original_unit_price) >= 0
+              ? roundMoney(reqMatch.original_unit_price)
+              : roundMoney(m.unit_price);
+          return { ...m, unit_price: origUnit };
+        });
+        const alloc = allocateProportionalItemPrice({
+          originalBasePrice: origBase,
+          resolvedModifiers: origModsForAlloc,
+          targetUnitPrice: overriddenPrice,
+        });
+        for (let mIdx = 0; mIdx < allResolvedMods.length; mIdx += 1) {
+          allResolvedMods[mIdx].unit_price = alloc.modifierUnitPrices[mIdx];
+        }
+        norm.price = alloc.unitTotal;
+        norm.base_price = alloc.basePrice;
+        norm.modifiers_total = alloc.modifiersTotal;
         norm.total = roundMoney(norm.price * norm.quantity);
+        norm.product_name = rewriteOrderItemNameModifierPrices(norm.product_name, allResolvedMods);
       } else {
         norm.base_price = rawBase;
         // Authoritative price = combo base price + sum of included modifiers
@@ -1404,7 +1599,10 @@ async function resolveOrderItemsWithModifiers(
 
       const modifiersTotal = modRes.modifiersTotal;
       const basePrice =
-        raw.base_price !== undefined && raw.base_price !== null && Number.isFinite(Number(raw.base_price))
+        !isSmartOrder &&
+        raw.base_price !== undefined &&
+        raw.base_price !== null &&
+        Number.isFinite(Number(raw.base_price))
           ? roundMoney(raw.base_price)
           : resolvedVarRow
             ? authoritativeBasePrice
@@ -1419,10 +1617,48 @@ async function resolveOrderItemsWithModifiers(
 
       if (allowPriceOverride) {
         // POS cashier explicitly overrode the cart line price (never allowed on Smart Ordering).
+        // Distribute target price proportionally across base product + all selected modifiers.
         const overriddenPrice = roundMoney(Math.max(0, Number(raw.price)));
-        norm.price = overriddenPrice;
-        norm.base_price = roundMoney(Math.max(0, overriddenPrice - modifiersTotal));
+        const origBase =
+          raw.original_base_price !== undefined &&
+          raw.original_base_price !== null &&
+          Number.isFinite(Number(raw.original_base_price)) &&
+          Number(raw.original_base_price) >= 0
+            ? roundMoney(raw.original_base_price)
+            : authoritativeBasePrice;
+        const origModsForAlloc = modRes.resolved.map((m) => {
+          const reqMatch = reqMods.find(
+            (rm) =>
+              (m.modifier_id &&
+                parseInt(rm?.modifier_id, 10) === Number(m.modifier_id) &&
+                (!m.modifier_set_id ||
+                  !rm?.modifier_set_id ||
+                  parseInt(rm.modifier_set_id, 10) === Number(m.modifier_set_id))) ||
+              String(rm?.modifier_name ?? rm?.name ?? '').trim().toLowerCase() ===
+                String(m.modifier_name || '').trim().toLowerCase()
+          );
+          const origUnit =
+            reqMatch?.original_unit_price !== undefined &&
+            reqMatch?.original_unit_price !== null &&
+            Number.isFinite(Number(reqMatch.original_unit_price)) &&
+            Number(reqMatch.original_unit_price) >= 0
+              ? roundMoney(reqMatch.original_unit_price)
+              : roundMoney(m.unit_price);
+          return { ...m, unit_price: origUnit };
+        });
+        const alloc = allocateProportionalItemPrice({
+          originalBasePrice: origBase,
+          resolvedModifiers: origModsForAlloc,
+          targetUnitPrice: overriddenPrice,
+        });
+        for (let mIdx = 0; mIdx < modRes.resolved.length; mIdx += 1) {
+          modRes.resolved[mIdx].unit_price = alloc.modifierUnitPrices[mIdx];
+        }
+        norm.price = alloc.unitTotal;
+        norm.base_price = alloc.basePrice;
+        norm.modifiers_total = alloc.modifiersTotal;
         norm.total = roundMoney(norm.price * norm.quantity);
+        norm.product_name = rewriteOrderItemNameModifierPrices(norm.product_name, modRes.resolved);
       } else {
         norm.base_price = basePrice;
         if (resolvedVarRow || modifiersTotal > 0 || reqMods.length > 0 || raw.base_price !== undefined) {
@@ -1889,6 +2125,8 @@ async function buildTodaysProductModifierBreakdown(
 
 module.exports = {
   roundMoney,
+  allocateProportionalItemPrice,
+  rewriteOrderItemNameModifierPrices,
   normalizeStatus,
   parsePositiveIntArray,
   formatModifierRow,

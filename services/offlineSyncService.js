@@ -373,6 +373,7 @@ function mergeNonConflictingServerAndOfflineItems({
   const mergedEntries = serverItemRows.map((row) => ({
     ...row,
     existing_order_item_id: row.id,
+    preserve_snapshot: true,
     original_quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
     quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
     price: normalizeSyncItemPrice(row.price, row.quantity, row.total),
@@ -397,6 +398,7 @@ function mergeNonConflictingServerAndOfflineItems({
       const newEntry = {
         ...add,
         existing_order_item_id: null,
+        preserve_snapshot: false,
         original_quantity: 0,
         quantity: qty,
         _qty_incremented: false,
@@ -425,6 +427,7 @@ function mergeAllPrimaryAndSubItems({
   const mergedEntries = serverItemRows.map((row) => ({
     ...row,
     existing_order_item_id: row.id,
+    preserve_snapshot: true,
     original_quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
     quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
     price: normalizeSyncItemPrice(row.price, row.quantity, row.total),
@@ -452,6 +455,7 @@ function mergeAllPrimaryAndSubItems({
       const newEntry = {
         ...raw,
         existing_order_item_id: null,
+        preserve_snapshot: false,
         original_quantity: 0,
         quantity: qty,
         price: normalizeSyncItemPrice(raw.price, raw.quantity, raw.total),
@@ -745,6 +749,7 @@ function normalizeOfflineItemsFallback(rawItems) {
         parent_product_id: raw.product_id ? (parseInt(raw.product_id, 10) || null) : null,
         included_product_id: m.included_product_id ? (parseInt(m.included_product_id, 10) || null) : null,
         included_product_name: m.included_product_name || null,
+        included_product_price: m.included_product_price != null ? round2(parseFloat(m.included_product_price) || 0) : null,
         modifier_set_id: m.modifier_set_id ? (parseInt(m.modifier_set_id, 10) || null) : null,
         modifier_set_name: m.modifier_set_name || null,
         modifier_id: m.modifier_id ? (parseInt(m.modifier_id, 10) || null) : null,
@@ -1005,7 +1010,13 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       let mergedItems = [...baseNormMerged];
       let mergedSubtotal = mergedItems.reduce((s, i) => round2(s + i.total), 0);
       try {
-        const modRes = await resolveOrderItemsWithModifiers(conn, businessId, effectiveMergedInput, mergedItems, { locationId: orderLocationId });
+        const modRes = await resolveOrderItemsWithModifiers(
+          conn,
+          businessId,
+          effectiveMergedInput,
+          mergedItems,
+          { existingOrderId: serverRow.id, locationId: orderLocationId }
+        );
         if (modRes.ok) {
           mergedSubtotal = modRes.serverSubtotal;
           mergedItems = mergedItems.map((it, idx) => ({ ...it, notes: baseNormMerged[idx]?.notes || null }));
@@ -2418,6 +2429,7 @@ async function resolveSyncConflict(req, res) {
       : rawItems.map((it) => ({
           ...it,
           existing_order_item_id: null,
+          preserve_snapshot: false,
           quantity: Math.max(1, parseInt(it?.quantity ?? 1, 10) || 1),
           price: normalizeSyncItemPrice(it?.price, it?.quantity, it?.total),
         }));
@@ -2471,7 +2483,7 @@ async function resolveSyncConflict(req, res) {
         businessId,
         chosenInputItems,
         resolvedItems,
-        { locationId: orderLocationId }
+        { existingOrderId: serverRow.id, locationId: orderLocationId }
       );
       if (modRes.ok) {
         resolvedSubtotal = modRes.serverSubtotal;
