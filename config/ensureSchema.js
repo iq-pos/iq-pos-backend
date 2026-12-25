@@ -863,7 +863,7 @@ async function ensureFloorTableSchema() {
           id INT AUTO_INCREMENT PRIMARY KEY,
           floor_id INT NOT NULL,
           table_name VARCHAR(100) NOT NULL,
-          status ENUM('Available', 'Reserved') NOT NULL DEFAULT 'Available',
+          status ENUM('Available', 'Reserved', 'Completed') NOT NULL DEFAULT 'Available',
           pax INT NOT NULL DEFAULT 0,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -874,7 +874,10 @@ async function ensureFloorTableSchema() {
     } else {
       await ensureColumn('tables', 'floor_id', 'INT NOT NULL');
       await ensureColumn('tables', 'table_name', 'VARCHAR(100) NOT NULL');
-      await ensureColumn('tables', 'status', "ENUM('Available', 'Reserved') NOT NULL DEFAULT 'Available'");
+      await ensureColumn('tables', 'status', "ENUM('Available', 'Reserved', 'Completed') NOT NULL DEFAULT 'Available'");
+      try {
+        await db.execute("ALTER TABLE tables MODIFY COLUMN status ENUM('Available', 'Reserved', 'Completed') NOT NULL DEFAULT 'Available'");
+      } catch (_) { }
       await ensureColumn('tables', 'pax', 'INT NOT NULL DEFAULT 0');
       await ensureColumn('tables', 'business_id', 'VARCHAR(50) NULL');
       await ensureIndex('tables', 'idx_tables_floor', 'floor_id');

@@ -349,7 +349,9 @@ async function getFloorTableStatuses(req, res) {
       const hasActiveOrder = Boolean(active);
       const normalizedStatus = hasActiveOrder
         ? 'Reserved'
-        : (t.status === 'Reserved' ? 'Reserved' : 'Available');
+        : (t.status === 'Completed'
+            ? 'Completed'
+            : (t.status === 'Reserved' ? 'Reserved' : 'Available'));
 
       if (!tablesByFloor.has(fid)) {
         tablesByFloor.set(fid, []);

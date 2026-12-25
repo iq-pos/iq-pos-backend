@@ -105,7 +105,7 @@ async function addTable(req, res) {
 
     const fid = parseInt(floor_id, 10);
     const name = String(table_name).trim();
-    const tableStatus = status === 'Reserved' ? 'Reserved' : 'Available';
+    const tableStatus = ['Reserved', 'Completed'].includes(status) ? status : 'Available';
 
     // Shape & Dimensions validation
     const allowedShapes = ['Square', 'Rectangle', 'Circle'];
@@ -632,17 +632,17 @@ async function updateTable(req, res) {
   }
 }
 
-// PUT /api/tables/:id/status - Toggle/Set Table Status ('Available' | 'Reserved')
+// PUT /api/tables/:id/status - Toggle/Set Table Status ('Available' | 'Reserved' | 'Completed')
 async function updateTableStatus(req, res) {
   try {
     const businessId = resolveTableBusinessId(req);
     const { id } = req.params;
     const { status } = req.body;
 
-    if (!status || !['Available', 'Reserved'].includes(status)) {
+    if (!status || !['Available', 'Reserved', 'Completed'].includes(status)) {
       return res.status(400).json({
         success: false,
-        message: 'Valid status (Available or Reserved) is required.',
+        message: 'Valid status (Available, Reserved, or Completed) is required.',
       });
     }
 
