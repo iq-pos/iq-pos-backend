@@ -4635,41 +4635,64 @@ async function claimKitchenPrint(req, res) {
       return res.status(403).json({ success: false, message: 'Order belongs to another business location.' });
     }
 
+    const twoPhase = req.body && req.body.two_phase === true;
+
+    // In two-phase mode, expire stale Claimed rows so a crashed POS never
+    // permanently blocks retrying a Quick Sale kitchen ticket.
+    if (twoPhase) {
+      await conn.execute(
+        `UPDATE kitchen_print_batches
+            SET status = 'Abandoned', settled_at = NOW()
+          WHERE order_id = ? AND status = 'Claimed'
+            AND created_at < (NOW() - INTERVAL ${KITCHEN_BATCH_STALE_SECONDS} SECOND)`,
+        [orderId]
+      );
+    }
+
     const [sentRows] = await conn.execute(
       'SELECT id FROM order_kitchen_items WHERE order_id = ? LIMIT 1',
       [orderId]
     );
     const [batchRows] = await conn.execute(
-      "SELECT id FROM kitchen_print_batches WHERE order_id = ? AND status IN ('Claimed', 'Printed') LIMIT 1",
+      "SELECT id, status FROM kitchen_print_batches WHERE order_id = ? AND status IN ('Claimed', 'Printed') LIMIT 1",
       [orderId]
     );
 
+    const hasFreshClaim = batchRows.some((r) => r.status === 'Claimed');
     const claimed = sentRows.length === 0 && batchRows.length === 0;
+    let batchId = null;
     if (claimed) {
       const terminalId = req.body && req.body.terminal_id
         ? parseInt(req.body.terminal_id, 10) || null
         : null;
-      await conn.execute(
+      const initialStatus = twoPhase ? 'Claimed' : 'Printed';
+      const [inserted] = await conn.execute(
         `INSERT INTO kitchen_print_batches
            (order_id, business_id, location_id, terminal_id, status, payload, settled_at)
-         VALUES (?, ?, ?, ?, 'Printed', ?, NOW())`,
+         VALUES (?, ?, ?, ?, ?, ?, ${twoPhase ? 'NULL' : 'NOW()'})`,
         [
           orderId,
           found.row?.business_id || null,
           found.row?.location_id || null,
           terminalId,
+          initialStatus,
           JSON.stringify({ new_items: [], void_items: [] }),
         ]
       );
+      batchId = inserted.insertId;
     }
 
     await conn.commit();
     return res.status(200).json({
       success: true,
       claimed,
+      busy: !claimed && hasFreshClaim,
+      ...(twoPhase && batchId != null ? { batch_id: batchId } : {}),
       message: claimed
         ? 'Kitchen print claimed.'
-        : 'Kitchen copy has already been printed for this order.',
+        : (hasFreshClaim
+            ? 'Another terminal is printing this order right now.'
+            : 'Kitchen copy has already been printed for this order.'),
     });
   } catch (error) {
     if (conn) {
