@@ -373,6 +373,7 @@ function mergeNonConflictingServerAndOfflineItems({
   const mergedEntries = serverItemRows.map((row) => ({
     ...row,
     existing_order_item_id: row.id,
+    preserve_snapshot: true,
     original_quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
     quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
     price: normalizeSyncItemPrice(row.price, row.quantity, row.total),
@@ -397,8 +398,67 @@ function mergeNonConflictingServerAndOfflineItems({
       const newEntry = {
         ...add,
         existing_order_item_id: null,
+        preserve_snapshot: false,
         original_quantity: 0,
         quantity: qty,
+        _qty_incremented: false,
+      };
+      indexByKey.set(key, mergedEntries.length);
+      mergedEntries.push(newEntry);
+    }
+  }
+
+  return {
+    effectiveMergedInput: mergedEntries,
+    deltaItems: addedQueue,
+  };
+}
+
+/**
+ * Combines ALL Primary Terminal items + ALL Sub-Terminal (server) items for an
+ * explicit conflict-resolution Merge Order choice (`6 Primary + 8 Sub = 14`).
+ * Consolidates identical canonical items by summing quantities so there are no
+ * duplicate `order_items` rows, while preserving existing server DB item IDs.
+ */
+function mergeAllPrimaryAndSubItems({
+  serverItemRows = [],
+  rawItems = [],
+}) {
+  const mergedEntries = serverItemRows.map((row) => ({
+    ...row,
+    existing_order_item_id: row.id,
+    preserve_snapshot: true,
+    original_quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
+    quantity: Math.max(1, parseInt(row.quantity ?? 1, 10) || 1),
+    price: normalizeSyncItemPrice(row.price, row.quantity, row.total),
+    _qty_incremented: false,
+  }));
+
+  const indexByKey = new Map();
+  for (let i = 0; i < mergedEntries.length; i++) {
+    const key = canonicalSyncItemKey(mergedEntries[i]);
+    if (!indexByKey.has(key)) indexByKey.set(key, i);
+  }
+
+  const addedQueue = [];
+  for (const raw of rawItems || []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const qty = Math.max(0, parseInt(raw.quantity ?? 1, 10) || 0);
+    if (qty <= 0) continue;
+    addedQueue.push({ ...raw, quantity: qty });
+    const key = canonicalSyncItemKey(raw);
+    if (indexByKey.has(key)) {
+      const targetIdx = indexByKey.get(key);
+      mergedEntries[targetIdx].quantity += qty;
+      mergedEntries[targetIdx]._qty_incremented = true;
+    } else {
+      const newEntry = {
+        ...raw,
+        existing_order_item_id: null,
+        preserve_snapshot: false,
+        original_quantity: 0,
+        quantity: qty,
+        price: normalizeSyncItemPrice(raw.price, raw.quantity, raw.total),
         _qty_incremented: false,
       };
       indexByKey.set(key, mergedEntries.length);
@@ -441,8 +501,8 @@ async function loadServerOrderItemsWithModifiers(conn, orderId) {
           modifier_id: m.modifier_id != null ? Number(m.modifier_id) : null,
           modifier_name: m.modifier_name,
           unit_price: round2(m.unit_price || 0),
-          per_unit_quantity: parseInt(m.per_unit_quantity ?? 1, 10) || 1,
-          quantity: parseInt(m.per_unit_quantity ?? 1, 10) || 1,
+          per_unit_quantity: Math.max(1, parseInt(m.quantity ?? m.per_unit_quantity ?? 1, 10) || 1),
+          quantity: Math.max(1, parseInt(m.quantity ?? m.per_unit_quantity ?? 1, 10) || 1),
         });
       }
       for (const row of serverItemRows) {
@@ -689,6 +749,7 @@ function normalizeOfflineItemsFallback(rawItems) {
         parent_product_id: raw.product_id ? (parseInt(raw.product_id, 10) || null) : null,
         included_product_id: m.included_product_id ? (parseInt(m.included_product_id, 10) || null) : null,
         included_product_name: m.included_product_name || null,
+        included_product_price: m.included_product_price != null ? round2(parseFloat(m.included_product_price) || 0) : null,
         modifier_set_id: m.modifier_set_id ? (parseInt(m.modifier_set_id, 10) || null) : null,
         modifier_set_name: m.modifier_set_name || null,
         modifier_id: m.modifier_id ? (parseInt(m.modifier_id, 10) || null) : null,
@@ -949,7 +1010,13 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
       let mergedItems = [...baseNormMerged];
       let mergedSubtotal = mergedItems.reduce((s, i) => round2(s + i.total), 0);
       try {
-        const modRes = await resolveOrderItemsWithModifiers(conn, businessId, effectiveMergedInput, mergedItems, { locationId: orderLocationId });
+        const modRes = await resolveOrderItemsWithModifiers(
+          conn,
+          businessId,
+          effectiveMergedInput,
+          mergedItems,
+          { existingOrderId: serverRow.id, locationId: orderLocationId }
+        );
         if (modRes.ok) {
           mergedSubtotal = modRes.serverSubtotal;
           mergedItems = mergedItems.map((it, idx) => ({ ...it, notes: baseNormMerged[idx]?.notes || null }));
@@ -1158,7 +1225,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           `UPDATE \`${sourceTable}\`
               SET client_order_uuid = ?, offline_order_number = COALESCE(?, offline_order_number), offline_created_at = COALESCE(?, offline_created_at),
                   order_status = ?, payment_status = ?, payment_method = ?, cash_shift_id = COALESCE(?, cash_shift_id),
-                  pax = ?, customer_id = ?, customer_name = ?, customer_phone = ?,
+                  pax = ?, customer_id = ?,
                   subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
                   applied_coupon_id = ?, applied_coupon_code = ?, coupon_discount_amount = ?,
                   coupon_before_gst_amount = ?, coupon_after_gst_amount = ?, coupon_deduction_mode = ?, applied_coupons_json = ?,
@@ -1171,7 +1238,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
           [
             updateFields.client_order_uuid, updateFields.offline_order_number, updateFields.offline_created_at,
             updateFields.order_status, updateFields.payment_status, updateFields.payment_method, updateFields.cash_shift_id,
-            updateFields.pax, updateFields.customer_id, updateFields.customer_name, updateFields.customer_phone,
+            updateFields.pax, updateFields.customer_id,
             updateFields.subtotal, updateFields.discount_type, updateFields.discount_value, updateFields.discount_amount,
             updateFields.applied_coupon_id, updateFields.applied_coupon_code, updateFields.coupon_discount_amount,
             updateFields.coupon_before_gst_amount, updateFields.coupon_after_gst_amount, updateFields.coupon_deduction_mode, updateFields.applied_coupons_json,
@@ -1224,7 +1291,7 @@ async function processSingleSyncedOrder(rawOrder, { req, businessId, kdsCfgByLoc
               [nextQty, nextTotal, nextSnapStr, existingItemId]
             );
             await conn.execute(
-              'UPDATE order_item_modifiers SET total_quantity = per_unit_quantity * ?, total_price = ROUND(unit_price * per_unit_quantity * ?, 2) WHERE order_item_id = ?',
+              'UPDATE order_item_modifiers SET total_quantity = quantity * ?, total_price = ROUND(unit_price * quantity * ?, 2) WHERE order_item_id = ?',
               [nextQty, nextQty, existingItemId]
             );
           } else if (nextSnapStr && nextSnapStr !== prevSnapStr) {
@@ -2355,13 +2422,14 @@ async function resolveSyncConflict(req, res) {
     const chosenInputItems = resolution === 'merge'
       ? mergeNonConflictingServerAndOfflineItems({
           serverItemRows,
-          baseItems,
+          baseItems: baseItems && baseItems.length > 0 ? baseItems : null,
           rawItems,
-          offlineAddedItems: baseItems ? offlineAddedItems : rawItems,
+          offlineAddedItems: baseItems && baseItems.length > 0 ? offlineAddedItems : rawItems,
         }).effectiveMergedInput
       : rawItems.map((it) => ({
           ...it,
           existing_order_item_id: null,
+          preserve_snapshot: false,
           quantity: Math.max(1, parseInt(it?.quantity ?? 1, 10) || 1),
           price: normalizeSyncItemPrice(it?.price, it?.quantity, it?.total),
         }));
@@ -2415,7 +2483,7 @@ async function resolveSyncConflict(req, res) {
         businessId,
         chosenInputItems,
         resolvedItems,
-        { locationId: orderLocationId }
+        { existingOrderId: serverRow.id, locationId: orderLocationId }
       );
       if (modRes.ok) {
         resolvedSubtotal = modRes.serverSubtotal;
@@ -2535,7 +2603,7 @@ async function resolveSyncConflict(req, res) {
       await conn.execute(
         `UPDATE \`${sourceTable}\`
             SET client_order_uuid = ?, order_status = ?, payment_status = ?, payment_method = ?,
-                cash_shift_id = COALESCE(?, cash_shift_id), pax = ?, customer_id = ?, customer_name = ?, customer_phone = ?,
+                cash_shift_id = COALESCE(?, cash_shift_id), pax = ?, customer_id = ?,
                 subtotal = ?, discount_type = ?, discount_value = ?, discount_amount = ?,
                 tax_group_id = ?, tax_group_name = ?, tax_percentage = ?, tax_amount = ?, tax_breakdown = ?,
                 grand_total = ?, original_amount = ?, round_off_amount = ?, payable_amount = ?,
@@ -2545,7 +2613,7 @@ async function resolveSyncConflict(req, res) {
           WHERE id = ?`,
         [
           updateFields.client_order_uuid, updateFields.order_status, updateFields.payment_status, updateFields.payment_method,
-          updateFields.cash_shift_id, updateFields.pax, updateFields.customer_id, updateFields.customer_name, updateFields.customer_phone,
+          updateFields.cash_shift_id, updateFields.pax, updateFields.customer_id,
           updateFields.subtotal, updateFields.discount_type, updateFields.discount_value, updateFields.discount_amount,
           updateFields.tax_group_id, updateFields.tax_group_name, updateFields.tax_percentage, updateFields.tax_amount, updateFields.tax_breakdown,
           updateFields.grand_total, updateFields.original_amount, updateFields.round_off_amount, updateFields.payable_amount,
@@ -2594,7 +2662,7 @@ async function resolveSyncConflict(req, res) {
             [nextQty, round2(item.total), nextSnapStr, existingItemId]
           );
           await conn.execute(
-            'UPDATE order_item_modifiers SET total_quantity = per_unit_quantity * ?, total_price = ROUND(unit_price * per_unit_quantity * ?, 2) WHERE order_item_id = ?',
+            'UPDATE order_item_modifiers SET total_quantity = quantity * ?, total_price = ROUND(unit_price * quantity * ?, 2) WHERE order_item_id = ?',
             [nextQty, nextQty, existingItemId]
           );
         }
@@ -2666,8 +2734,11 @@ async function resolveSyncConflict(req, res) {
 
     const refreshedItems = await loadServerOrderItemsWithModifiers(conn, serverRow.id);
     const updatedOrder = { ...serverRow, ...updateFields, id: serverRow.id, items: refreshedItems };
+    const resolvedKitchenStatus = isTransactionStatus(statusVal)
+      ? 'KitchenIn'
+      : (statusVal === 'Cancelled' ? 'Closed' : (kdsCfg.direct_close_ticket ? 'Closed' : 'KitchenIn'));
 
-    await upsertSyncedKitchenTicket(conn, {
+    const ticketRes = await upsertSyncedKitchenTicket(conn, {
       orderId: serverRow.id,
       orderNumber: serverRow.order_number,
       clientOrderUuid: updateFields.client_order_uuid,
@@ -2681,13 +2752,16 @@ async function resolveSyncConflict(req, res) {
       notes: primaryOrder.notes || serverRow.notes,
       items: refreshedItems,
       offlineCreatedAt: serverRow.offline_created_at || serverRow.created_at,
+      offlineKitchenStatus: resolvedKitchenStatus,
+      requiresKitchenPrep: statusVal !== 'Cancelled' && refreshedItems.length > 0,
       directCloseTicket: kdsCfg.direct_close_ticket,
       kdsSyncWindowMinutes: kdsCfg.kds_sync_window_minutes,
+      ignoreSyncWindow: isTransactionStatus(statusVal),
     });
 
     await conn.commit();
 
-    // Broadcast resolved order consistently to ALL terminals in this business/location
+    // Broadcast resolved order and KDS ticket consistently to ALL terminals in this business/location
     try {
       const eventPayload = {
         id: serverRow.id,
@@ -2705,10 +2779,8 @@ async function resolveSyncConflict(req, res) {
         grand_total: finalGrandTotalVal,
         item_count: sumItemQuantities(refreshedItems),
       };
-      if (orderLocationId && typeof emitToLocation === 'function') {
-        emitToLocation(businessId, orderLocationId, 'order.updated', eventPayload);
-        if (serverRow.order_type === 'DineIn' && serverRow.table_id) {
-          emitToLocation(businessId, orderLocationId, 'table.updated', {
+      const tablePayload = (serverRow.order_type === 'DineIn' && serverRow.table_id)
+        ? {
             table_id: serverRow.table_id,
             table_name: serverRow.table_name,
             status: isTransactionStatus(statusVal) ? 'Reserved' : 'Available',
@@ -2716,10 +2788,52 @@ async function resolveSyncConflict(req, res) {
             active_order_id: isTransactionStatus(statusVal) ? serverRow.id : null,
             active_order_number: isTransactionStatus(statusVal) ? serverRow.order_number : null,
             revision_number: nextRev,
-          });
+          }
+        : null;
+      const ticketPayload = (ticketRes && ticketRes.ticket_id)
+        ? {
+            ticket_id: ticketRes.ticket_id,
+            order_id: serverRow.id,
+            order_number: serverRow.order_number,
+            order_type: serverRow.order_type,
+            business_id: businessId,
+            location_id: orderLocationId,
+            table_id: serverRow.table_id,
+            table_name: serverRow.table_name,
+            customer_name: updateFields.customer_name || null,
+            notes: primaryOrder.notes || serverRow.notes || null,
+            kitchen_ticket_status: ticketRes.kitchen_ticket_status || resolvedKitchenStatus,
+            items: Array.isArray(ticketRes.items) && ticketRes.items.length > 0
+              ? ticketRes.items
+              : refreshedItems,
+            void_items: Array.isArray(ticketRes.void_items) ? ticketRes.void_items : [],
+            grand_total: finalGrandTotalVal,
+            pos_order_status: statusVal,
+            created_at: ticketRes.created_at || new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          }
+        : null;
+      const ticketEventName =
+        ticketPayload && ticketPayload.kitchen_ticket_status === 'Closed'
+          ? 'kitchen_ticket_closed'
+          : 'kitchen_ticket_updated';
+
+      if (orderLocationId && typeof emitToLocation === 'function') {
+        emitToLocation(businessId, orderLocationId, 'order.updated', eventPayload);
+        if (tablePayload) {
+          emitToLocation(businessId, orderLocationId, 'table.updated', tablePayload);
+        }
+        if (ticketPayload) {
+          emitToLocation(businessId, orderLocationId, ticketEventName, ticketPayload);
         }
       } else {
         emitToBusiness(businessId, 'order.updated', eventPayload);
+        if (tablePayload) {
+          emitToBusiness(businessId, 'table.updated', tablePayload);
+        }
+        if (ticketPayload) {
+          emitToBusiness(businessId, ticketEventName, ticketPayload);
+        }
       }
     } catch (emitErr) {
       console.warn('[resolveSyncConflict] socket emit warning:', emitErr.message);
@@ -2752,5 +2866,6 @@ module.exports = {
   resolveSyncConflict,
   // Exported for targeted unit verification
   mergeNonConflictingServerAndOfflineItems,
+  mergeAllPrimaryAndSubItems,
   buildConflictOrderPayload,
 };

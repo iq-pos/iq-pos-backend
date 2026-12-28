@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const db = require('./db');
 const { syncLegacyModifiersToProductSet } = require('../utils/modifierHelper');
 
@@ -861,7 +863,7 @@ async function ensureFloorTableSchema() {
           id INT AUTO_INCREMENT PRIMARY KEY,
           floor_id INT NOT NULL,
           table_name VARCHAR(100) NOT NULL,
-          status ENUM('Available', 'Reserved') NOT NULL DEFAULT 'Available',
+          status ENUM('Available', 'Reserved', 'Completed') NOT NULL DEFAULT 'Available',
           pax INT NOT NULL DEFAULT 0,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -872,7 +874,10 @@ async function ensureFloorTableSchema() {
     } else {
       await ensureColumn('tables', 'floor_id', 'INT NOT NULL');
       await ensureColumn('tables', 'table_name', 'VARCHAR(100) NOT NULL');
-      await ensureColumn('tables', 'status', "ENUM('Available', 'Reserved') NOT NULL DEFAULT 'Available'");
+      await ensureColumn('tables', 'status', "ENUM('Available', 'Reserved', 'Completed') NOT NULL DEFAULT 'Available'");
+      try {
+        await db.execute("ALTER TABLE tables MODIFY COLUMN status ENUM('Available', 'Reserved', 'Completed') NOT NULL DEFAULT 'Available'");
+      } catch (_) { }
       await ensureColumn('tables', 'pax', 'INT NOT NULL DEFAULT 0');
       await ensureColumn('tables', 'business_id', 'VARCHAR(50) NULL');
       await ensureIndex('tables', 'idx_tables_floor', 'floor_id');
@@ -999,6 +1004,22 @@ async function ensureSuperAdminSchema() {
     }
   } catch (error) {
     console.error('⚠️  ensureSuperAdminSchema failed:', error.message);
+  }
+}
+
+/** Website demo and quote enquiries. Mirrors migrations/create_enquiries.sql. */
+async function ensureEnquiriesSchema() {
+  try {
+    if (!(await tableExists('enquiries'))) {
+      const sql = fs.readFileSync(
+        path.join(__dirname, '..', 'migrations', 'create_enquiries.sql'),
+        'utf8'
+      );
+      await db.query(sql);
+      console.log('🛠️  Created table enquiries for website enquiries');
+    }
+  } catch (error) {
+    console.error('⚠️  ensureEnquiriesSchema failed:', error.message);
   }
 }
 
@@ -4766,6 +4787,7 @@ async function seedDefaultSettingsForLocation(businessId, locationId, runner = d
     ['kds_sync_window_minutes', '15', 0],
     ['direct_close_ticket', 'true', 0],
     ['product_based_tax_enabled', 'false', 0],
+    ['tax_percentage', '0', 0],
   ];
 
   // Preserve any pre-existing location_id=0 settings before filling remaining defaults
@@ -5480,6 +5502,7 @@ module.exports = {
   ensureReportGenerationJobsSchema,
   ensureSuperAdminSchema,
   ensureEmailSendersSchema,
+  ensureEnquiriesSchema,
   ensureRefundSchema,
   ensureCashFloatSchema,
   ensureCouponSchema,

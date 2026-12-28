@@ -1,4 +1,5 @@
 const http = require('http');
+require('dotenv').config();
 
 async function request(options, postData, isMultipart = false, boundary = '') {
   return new Promise((resolve, reject) => {
@@ -71,7 +72,7 @@ async function runTests() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     }, {
-      secret_key: '9025420000',
+      secret_key: process.env.SUPERADMIN_REGISTRATION_KEY,
       username: 'superadmin_test',
       password: 'SecurePassword@123',
     });

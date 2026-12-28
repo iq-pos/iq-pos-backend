@@ -715,7 +715,7 @@ function computeOrderTotals({
   normalDiscountType = 'none',
   normalDiscountValue = 0,
   normalDiscountAmountOverride = null,
-  taxPercentage = 5.0,
+  taxPercentage = 0.0,
   taxGroup = null,
   coupon = null,
   coupons = null,

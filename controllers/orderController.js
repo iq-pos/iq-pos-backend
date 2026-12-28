@@ -558,6 +558,9 @@ async function resolvePaymentMethod(rawMethod, { channel = 'POS', strict = true,
   if (target === 'credits' || target === 'credit') {
     return { ok: true, name: 'Credits', code: 'credits' };
   }
+  if (target === 'pay at counter' || target === 'pay_at_counter') {
+    return { ok: true, name: 'Pay at Counter', code: 'cash' };
+  }
   if (isPointsPaymentMethod(target)) {
     return { ok: true, name: 'Points', code: 'points' };
   }
@@ -1740,7 +1743,7 @@ async function createOrder(req, res) {
       items = [],
       discount_type = 'none',
       discount_value = 0,
-      tax_percentage = 5.0,
+      tax_percentage = 0.0,
       order_status = 'Pending',
       floor_id = null,
       floor_name = null,
@@ -2277,14 +2280,17 @@ async function createOrder(req, res) {
               });
               currentOrder = curRows[0];
             }
-          } catch (_) {}
+          } catch (_) { }
+          const tblLabel = /^table\s/i.test(String(tName || '').trim())
+            ? String(tName).trim()
+            : `Table ${tName || tId}`;
           return res.status(409).json({
             success: false,
             code: 'ORDER_CONFLICT',
             reason: tableNewlyOccupied ? 'TABLE_ALREADY_OCCUPIED' : 'STALE_REVISION',
             message: tableNewlyOccupied
-              ? `Table ${tName || tId} is already occupied${existingRow.last_terminal_name ? ` by ${existingRow.last_terminal_name}` : ''} (Order #${existingRow.order_number}).`
-              : `Table ${tName || tId} was updated by another terminal${existingRow.last_terminal_name ? ` (${existingRow.last_terminal_name})` : ''}. Please reload or append your items.`,
+              ? `${tblLabel} is already occupied${existingRow.last_terminal_name ? ` by ${existingRow.last_terminal_name}` : ''} (Order #${existingRow.order_number}).`
+              : `${tblLabel} was updated by another terminal${existingRow.last_terminal_name ? ` (${existingRow.last_terminal_name})` : ''}. Please reload or append your items.`,
             current_order: currentOrder,
           });
         }
@@ -2410,7 +2416,7 @@ async function createOrder(req, res) {
         coupon_after_gst_amount: couponAfterGstAmt,
         coupon_deduction_mode: couponDeductionMode,
         applied_coupons_json: appliedCouponsJson,
-        payment_status: 'Paid',
+        payment_status: (req.body?.payment_status === 'Unpaid' || req.body?.payment_status === 'Pending' || statusVal === 'Pending') ? 'Pending' : 'Paid',
         order_status: statusVal,
         floor_id: fId,
         floor_name: fName,
@@ -2505,7 +2511,7 @@ async function createOrder(req, res) {
       const newSub = round2(parseFloat(aggRow?.total_sub) || 0);
       const dType = txMeta?.discount_type || 'none';
       const dVal = parseFloat(txMeta?.discount_value) || 0;
-      const newDisc = dType === 'percent'
+      const newDisc = (dType === 'percentage' || dType === 'percent')
         ? round2((newSub * dVal) / 100)
         : (dType === 'fixed' ? round2(Math.min(newSub, dVal)) : round2(parseFloat(txMeta?.discount_amount) || 0));
       const cDisc = round2(parseFloat(txMeta?.coupon_discount_amount) || 0);
@@ -2688,6 +2694,16 @@ async function createOrder(req, res) {
           [tId, orderId]
         );
         const released = activeCheck[0].active_cnt === 0;
+        if (released) {
+          const nextTableStatus = statusVal === 'Completed' ? 'Completed' : 'Available';
+          await db.execute('UPDATE tables SET status = ? WHERE id = ?', [nextTableStatus, tId]);
+          emitToBusiness(businessId, 'table.updated', {
+            business_id: businessId,
+            location_id: orderLocationId,
+            table_id: tId,
+            status: nextTableStatus,
+          });
+        }
         await expireTokensForOrder({
           orderId,
           businessId,
@@ -2734,7 +2750,7 @@ async function createOrder(req, res) {
           { order_number: finalOrderNum, order_type: typeVal, location_id: orderLocationId, table_id: tId, table_name: tName, customer_name: customerVal },
           { isVoided: false }
         );
-      } else {
+      } else if (statusVal !== 'Pending') {
         await createTicketForOrder({
           orderId,
           orderNumber: finalOrderNum,
@@ -2896,6 +2912,7 @@ async function createOrder(req, res) {
         round_off_type: roTypeVal,
         round_off_value: roStepVal,
         order_status: statusVal,
+        payment_status: (req.body?.payment_status === 'Unpaid' || req.body?.payment_status === 'Pending' || statusVal === 'Pending') ? 'Pending' : 'Paid',
         order_type: typeVal,
         table_id: tId,
         table_name: tName,
@@ -3361,7 +3378,7 @@ async function deleteOrderById(req, res) {
       try {
         const [tblLocRows] = await conn.execute('SELECT location_id FROM tables WHERE id = ? LIMIT 1', [order.table_id]);
         if (tblLocRows[0]?.location_id) resolvedDeleteLocId = tblLocRows[0].location_id;
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Restore any active un-restored stock before permanently removing order
@@ -3381,8 +3398,8 @@ async function deleteOrderById(req, res) {
         const rem = Math.max(
           0,
           (parseInt(it.quantity, 10) || 0) -
-            (parseInt(it.refunded_quantity, 10) || 0) -
-            (parseInt(it.restored_quantity, 10) || 0)
+          (parseInt(it.refunded_quantity, 10) || 0) -
+          (parseInt(it.restored_quantity, 10) || 0)
         );
         if (rem > 0) {
           restorableItems.push({
@@ -3727,7 +3744,7 @@ async function updateOrderStatus(req, res) {
     let nextDiscountType = orderRow.discount_type || 'none';
     let nextDiscountValue = round2(orderRow.discount_value);
     let nextDiscountAmount = round2(orderRow.discount_amount);
-    const nextTaxPct = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 5.0;
+    const nextTaxPct = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 0.0;
     let nextTaxAmount = round2(orderRow.tax_amount);
     let nextGrandTotal = round2(orderRow.grand_total);
     let nextAppliedCouponId = orderRow.applied_coupon_id || null;
@@ -3747,7 +3764,7 @@ async function updateOrderStatus(req, res) {
     let nextItemTaxBreakdowns = null;
     let nextTaxGroupId = orderRow.tax_group_id ?? null;
     let nextTaxGroupName = orderRow.tax_group_name ?? null;
-    let nextTaxPercentage = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 5.0;
+    let nextTaxPercentage = orderRow.tax_percentage != null ? round2(orderRow.tax_percentage) : 0.0;
     let nextTaxBreakdownJson = orderRow.tax_breakdown
       ? (typeof orderRow.tax_breakdown === 'string' ? orderRow.tax_breakdown : JSON.stringify(orderRow.tax_breakdown))
       : null;
@@ -3881,12 +3898,12 @@ async function updateOrderStatus(req, res) {
           featureState: updateProductTaxState,
           items: enrichedUpdateItems,
         } = hasItems
-          ? await enrichItemsWithProductTax(conn, orderBusinessId, orderLocationId, itemCalcInputs, {
+            ? await enrichItemsWithProductTax(conn, orderBusinessId, orderLocationId, itemCalcInputs, {
               existingItemSnapshotsByKey: new Map(
                 orderItemRows.map((oi) => [Number(oi.id), oi.tax_breakdown])
               ),
             })
-          : { featureState: { product_based_tax_enabled: false }, items: [] };
+            : { featureState: { product_based_tax_enabled: false }, items: [] };
         const hasPreservedProductWise = enrichedUpdateItems.some((it) => it.product_tax_enabled);
         let fallbackPctForCalc = nextTaxPct;
         if (hasPreservedProductWise || updateProductTaxState.product_based_tax_enabled) {
@@ -4258,8 +4275,8 @@ async function updateOrderStatus(req, res) {
         const qtyRemaining = Math.max(
           0,
           (parseInt(item.quantity, 10) || 0) -
-            (parseInt(item.refunded_quantity, 10) || 0) -
-            (parseInt(item.restored_quantity, 10) || 0)
+          (parseInt(item.refunded_quantity, 10) || 0) -
+          (parseInt(item.restored_quantity, 10) || 0)
         );
         if (qtyRemaining > 0) {
           restorableItems.push({
@@ -4354,12 +4371,13 @@ async function updateOrderStatus(req, res) {
             );
             if (activeCheck[0].active_cnt === 0) {
               releasedTableOnUpdate = true;
-              await db.execute("UPDATE tables SET status = 'Available' WHERE id = ?", [ord.table_id]);
+              const nextTableStatus = order_status === 'Completed' ? 'Completed' : 'Available';
+              await db.execute('UPDATE tables SET status = ? WHERE id = ?', [nextTableStatus, ord.table_id]);
               emitToBusiness(bId, 'table.updated', {
                 business_id: bId,
                 location_id: orderLocationId,
                 table_id: ord.table_id,
-                status: 'Available',
+                status: nextTableStatus,
               });
             }
           }
@@ -4632,41 +4650,64 @@ async function claimKitchenPrint(req, res) {
       return res.status(403).json({ success: false, message: 'Order belongs to another business location.' });
     }
 
+    const twoPhase = req.body && req.body.two_phase === true;
+
+    // In two-phase mode, expire stale Claimed rows so a crashed POS never
+    // permanently blocks retrying a Quick Sale kitchen ticket.
+    if (twoPhase) {
+      await conn.execute(
+        `UPDATE kitchen_print_batches
+            SET status = 'Abandoned', settled_at = NOW()
+          WHERE order_id = ? AND status = 'Claimed'
+            AND created_at < (NOW() - INTERVAL ${KITCHEN_BATCH_STALE_SECONDS} SECOND)`,
+        [orderId]
+      );
+    }
+
     const [sentRows] = await conn.execute(
       'SELECT id FROM order_kitchen_items WHERE order_id = ? LIMIT 1',
       [orderId]
     );
     const [batchRows] = await conn.execute(
-      "SELECT id FROM kitchen_print_batches WHERE order_id = ? AND status IN ('Claimed', 'Printed') LIMIT 1",
+      "SELECT id, status FROM kitchen_print_batches WHERE order_id = ? AND status IN ('Claimed', 'Printed') LIMIT 1",
       [orderId]
     );
 
+    const hasFreshClaim = batchRows.some((r) => r.status === 'Claimed');
     const claimed = sentRows.length === 0 && batchRows.length === 0;
+    let batchId = null;
     if (claimed) {
       const terminalId = req.body && req.body.terminal_id
         ? parseInt(req.body.terminal_id, 10) || null
         : null;
-      await conn.execute(
+      const initialStatus = twoPhase ? 'Claimed' : 'Printed';
+      const [inserted] = await conn.execute(
         `INSERT INTO kitchen_print_batches
            (order_id, business_id, location_id, terminal_id, status, payload, settled_at)
-         VALUES (?, ?, ?, ?, 'Printed', ?, NOW())`,
+         VALUES (?, ?, ?, ?, ?, ?, ${twoPhase ? 'NULL' : 'NOW()'})`,
         [
           orderId,
           found.row?.business_id || null,
           found.row?.location_id || null,
           terminalId,
+          initialStatus,
           JSON.stringify({ new_items: [], void_items: [] }),
         ]
       );
+      batchId = inserted.insertId;
     }
 
     await conn.commit();
     return res.status(200).json({
       success: true,
       claimed,
+      busy: !claimed && hasFreshClaim,
+      ...(twoPhase && batchId != null ? { batch_id: batchId } : {}),
       message: claimed
         ? 'Kitchen print claimed.'
-        : 'Kitchen copy has already been printed for this order.',
+        : (hasFreshClaim
+          ? 'Another terminal is printing this order right now.'
+          : 'Kitchen copy has already been printed for this order.'),
     });
   } catch (error) {
     if (conn) {
@@ -5235,7 +5276,7 @@ async function getActiveOrderByTable(req, res) {
 
     let query = `
       SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.credits AS customer_credits, c.points AS customer_points,
-             t.table_name, t.floor_id, f.name AS floor_name
+             t.table_name, t.floor_id, t.status AS table_status, f.name AS floor_name
       FROM transactions o
       JOIN tables t ON o.table_id = t.id
       LEFT JOIN floors f ON t.floor_id = f.id
@@ -5260,14 +5301,23 @@ async function getActiveOrderByTable(req, res) {
     const [rows] = await db.execute(query, params);
 
     if (rows.length === 0) {
+      let tableStatus = 'Available';
+      try {
+        const [tRows] = await db.execute('SELECT status FROM tables WHERE id = ? LIMIT 1', [tId]);
+        if (tRows.length > 0 && tRows[0].status) {
+          tableStatus = String(tRows[0].status);
+        }
+      } catch (_) { }
       return res.status(200).json({
         success: true,
         has_active_order: false,
+        table_status: tableStatus,
         order: null,
       });
     }
 
     const order = rows[0];
+    const tableStatus = order.table_status ? String(order.table_status) : 'Reserved';
     order.pax = parseInt(order.pax || (order.order_type === 'DineIn' ? 1 : 0), 10);
     const [items] = await db.execute(
       'SELECT oi.*, p.category_id, COALESCE(pl_ov.label_printer_enabled, 0) AS label_printer_enabled FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN product_locations pl_ov ON pl_ov.product_id = p.id AND pl_ov.location_id = ? WHERE oi.order_id = ? ORDER BY oi.id ASC',
@@ -5294,6 +5344,7 @@ async function getActiveOrderByTable(req, res) {
     return res.status(200).json({
       success: true,
       has_active_order: true,
+      table_status: tableStatus,
       order,
     });
   } catch (error) {
@@ -5401,6 +5452,13 @@ async function appendItemsToTableOrder(req, res) {
     );
 
     if (existingOrders.length === 0) {
+      if (tableRecord.status === 'Completed') {
+        return res.status(409).json({
+          success: false,
+          code: 'TABLE_AWAITING_CLEANING',
+          message: 'This table has completed payment and is waiting to be cleared by staff.',
+        });
+      }
       if (tableRecord.status === 'Reserved') {
         return res.status(403).json({
           success: false,
@@ -5408,13 +5466,22 @@ async function appendItemsToTableOrder(req, res) {
           is_reserved: true,
         });
       }
+      const isStaticQrFirst = req.body.is_static_qr === true;
+      const rawFirstPm = String(req.body.payment_method || '').trim().toLowerCase();
+      const firstIsPayAtCounter =
+        isStaticQrFirst &&
+        (rawFirstPm === 'pay at counter' || rawFirstPm === 'pay_at_counter' || rawFirstPm === 'cash');
       req.body.business_id = validatedBiz;
       req.body.floor_id = tableRecord.floor_id;
       req.body.floor_name = tableRecord.floor_name;
       req.body.table_id = tableRecord.id;
       req.body.table_name = tableRecord.table_name;
       req.body.order_type = 'DineIn';
-      req.body.order_status = 'KitchenIn';
+      req.body.order_status = firstIsPayAtCounter ? 'Pending' : 'KitchenIn';
+      if (firstIsPayAtCounter) {
+        req.body.payment_method = 'Pay at Counter';
+        req.body.payment_status = 'Pending';
+      }
       req.body.order_source = 'Smart Ordering';
       req.body.channel = 'Smart Ordering';
       req.body.terminal_name = 'Smart Ordering';
@@ -5454,9 +5521,22 @@ async function appendItemsToTableOrder(req, res) {
     }
     const orderLocationId = appendLocCheck.locationId;
 
-    // For Dine-In table orders, payment is settled at POS/counter upon completion (non-strict)
+    const existingIsPayAtCounter =
+      String(order.payment_method || '').trim().toLowerCase() === 'pay at counter';
+    const isStaticQrAppend =
+      req.body.is_static_qr === true || existingIsPayAtCounter;
+    const nextOrderStatus =
+      isStaticQrAppend && order.order_status === 'Pending'
+        ? 'Pending'
+        : 'KitchenIn';
+
+    // Lock payment_method server-side to 'Pay at Counter' whenever the active
+    // table order was started with Pay at Counter.
+    const requestedAppendPm = existingIsPayAtCounter
+      ? 'Pay at Counter'
+      : (req.body.payment_method !== undefined ? req.body.payment_method : (order.payment_method || 'Cash'));
     const resolvedAppendPayment = await resolvePaymentMethod(
-      req.body.payment_method !== undefined ? req.body.payment_method : (order.payment_method || 'Cash'),
+      requestedAppendPm,
       {
         channel: 'POS',
         strict: false,
@@ -5822,7 +5902,7 @@ async function appendItemsToTableOrder(req, res) {
         business_id = COALESCE(NULLIF(business_id, ''), ?),
         location_id = COALESCE(location_id, ?),
         order_source = 'Smart Ordering',
-        order_status = 'KitchenIn',
+        order_status = ?,
         revision_number = COALESCE(revision_number, 1) + 1,
         last_terminal_id = NULL,
         last_terminal_name = 'Smart Ordering'
@@ -5853,6 +5933,7 @@ async function appendItemsToTableOrder(req, res) {
         paymentVal,
         bId,
         orderLocationId,
+        nextOrderStatus,
         orderId,
       ]
     );
@@ -5878,7 +5959,7 @@ async function appendItemsToTableOrder(req, res) {
           location_id: orderLocationId,
           updates: appendUpdatedStocks,
         });
-      } catch (_) {}
+      } catch (_) { }
     }
 
     emitToBusiness(bId, 'table.updated', {
@@ -5900,22 +5981,25 @@ async function appendItemsToTableOrder(req, res) {
       console.warn('dynamic QR bind warning on appendItemsToTableOrder:', qrBindErr.message);
     }
 
-    // Send Kitchen ticket update (accumulates all items of the order)
-    try {
-      await createTicketForOrder({
-        orderId,
-        orderNumber: order.order_number,
-        orderType: 'DineIn',
-        businessId: bId,
-        locationId: orderLocationId,
-        tableId: tId,
-        tableName: order.table_name,
-        customerName: customerVal,
-        customerPhone: customerPhoneVal,
-        items: existingItems,
-      });
-    } catch (kErr) {
-      console.warn('Kitchen ticket append notice error:', kErr);
+    // Send Kitchen ticket update only when the order is in KitchenIn (Static QR
+    // Pay at Counter orders remain Pending until staff clicks Complete Order).
+    if (nextOrderStatus === 'KitchenIn') {
+      try {
+        await createTicketForOrder({
+          orderId,
+          orderNumber: order.order_number,
+          orderType: 'DineIn',
+          businessId: bId,
+          locationId: orderLocationId,
+          tableId: tId,
+          tableName: order.table_name,
+          customerName: customerVal,
+          customerPhone: customerPhoneVal,
+          items: existingItems,
+        });
+      } catch (kErr) {
+        console.warn('Kitchen ticket append notice error:', kErr);
+      }
     }
 
     // Emit live socket event to POS / KDS terminals
@@ -5929,7 +6013,7 @@ async function appendItemsToTableOrder(req, res) {
       terminal_type: 'SmartOrdering',
       order_source: 'Smart Ordering',
       order_type: 'DineIn',
-      order_status: 'KitchenIn',
+      order_status: nextOrderStatus,
       table_id: tId,
       table_name: order.table_name,
       customer_id: resolvedAppendCustomerId,
@@ -5972,7 +6056,7 @@ async function appendItemsToTableOrder(req, res) {
     });
   } catch (error) {
     if (appendConn) {
-      try { await appendConn.rollback(); } catch (_) {}
+      try { await appendConn.rollback(); } catch (_) { }
     }
     if (error instanceof stockService.InsufficientStockError) {
       return res.status(error.statusCode || 409).json(error.toPayload());
@@ -6007,16 +6091,103 @@ async function createTakeawayOrder(req, res) {
   req.body.order_source = 'Smart Ordering';
   req.body.terminal_name = 'Smart Ordering';
   req.body.terminal_type = 'SmartOrdering';
+
+  const rawPmNorm = String(req.body.payment_method || '').trim().toLowerCase();
+  const isPayAtCounter =
+    rawPmNorm === 'pay at counter' ||
+    rawPmNorm === 'pay_at_counter' ||
+    rawPmNorm === 'cash';
+  const reqTableId = parseInt(req.body.table_id, 10);
+  const isStaticQr =
+    req.body.is_static_qr === true &&
+    Number.isFinite(reqTableId) &&
+    reqTableId > 0;
+
+  if (isStaticQr) {
+    const [tblRows] = await db.execute(
+      `SELECT t.*, f.name AS floor_name
+         FROM tables t
+         LEFT JOIN floors f ON t.floor_id = f.id
+        WHERE t.id = ? AND t.business_id = ?
+        LIMIT 1`,
+      [reqTableId, req.body.business_id]
+    );
+    if (tblRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Table not found for this business.',
+      });
+    }
+    const tableRow = tblRows[0];
+    if (tableRow.status === 'Completed') {
+      return res.status(409).json({
+        success: false,
+        code: 'TABLE_AWAITING_CLEANING',
+        message: 'This table has completed payment and is waiting to be cleared by staff.',
+      });
+    }
+
+    const [activeTblOrders] = await db.execute(
+      `SELECT id, payment_method
+         FROM transactions
+        WHERE table_id = ?
+          AND order_type = 'DineIn'
+          AND order_status IN ('Pending', 'KitchenIn')
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [reqTableId]
+    );
+
+    if (activeTblOrders.length > 0) {
+      const existingPm = String(activeTblOrders[0].payment_method || '').trim().toLowerCase();
+      if (isPayAtCounter || existingPm === 'pay at counter') {
+        // Delegate cleanly to appendItemsToTableOrder so repeated Add to Table
+        // rounds always merge into the SAME active table order.
+        req.params = { ...(req.params || {}), tableId: String(reqTableId) };
+        req.body.is_static_qr = true;
+        req.body.payment_method = 'Pay at Counter';
+        return appendItemsToTableOrder(req, res);
+      }
+      return res.status(409).json({
+        success: false,
+        code: 'ORDER_ALREADY_ACTIVE',
+        message: 'An order is already active for this table.',
+      });
+    }
+
+    req.body.table_id = tableRow.id;
+    req.body.table_name = tableRow.table_name;
+    req.body.floor_id = tableRow.floor_id;
+    req.body.floor_name = tableRow.floor_name || null;
+    req.body.order_type = 'DineIn';
+    if (isPayAtCounter) {
+      req.body.payment_method = 'Pay at Counter';
+      req.body.order_status = 'Pending';
+      req.body.payment_status = 'Pending';
+    } else {
+      req.body.order_status = 'Completed';
+      req.body.payment_status = 'Paid';
+      if (!req.body.payment_method) req.body.payment_method = 'Card';
+    }
+    return createOrder(req, res);
+  }
+
   req.body.order_type = 'QuickSale';
-  req.body.order_status = 'Completed';
-  req.body.payment_status = 'Paid';
   req.body.table_id = null;
   req.body.table_name = null;
   req.body.floor_id = null;
   req.body.floor_name = null;
 
-  if (!req.body.payment_method) {
-    req.body.payment_method = 'Card';
+  if (isPayAtCounter) {
+    req.body.payment_method = 'Pay at Counter';
+    req.body.order_status = 'Pending';
+    req.body.payment_status = 'Pending';
+  } else {
+    req.body.order_status = 'Completed';
+    req.body.payment_status = 'Paid';
+    if (!req.body.payment_method) {
+      req.body.payment_method = 'Card';
+    }
   }
 
   return createOrder(req, res);

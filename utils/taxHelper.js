@@ -227,7 +227,7 @@ async function fetchTaxGroupsForBusiness(runner = db, businessId, { activeOnly =
  */
 async function getBusinessDefaultTaxPercentage(runner = db, businessId, locationId = null) {
   const bId = String(businessId || '').trim();
-  if (!bId) return 5.0;
+  if (!bId) return 0.0;
   try {
     const resolvedLocId = await resolveTaxLocationId(runner, bId, locationId);
     const sql = resolvedLocId
@@ -242,7 +242,7 @@ async function getBusinessDefaultTaxPercentage(runner = db, businessId, location
   } catch (_) {
     // fallback below
   }
-  return 5.0;
+  return 0.0;
 }
 
 /**
@@ -292,14 +292,14 @@ async function getBusinessTaxConfig(runner = db, businessId, { overrideTaxGroupI
   const bId = String(businessId || '').trim();
   if (!bId) {
     return {
-      fallbackTaxPercentage: 5.0,
+      fallbackTaxPercentage: 0.0,
       activeTaxGroupId: null,
       activeTaxGroup: null,
-      effectiveTaxPercentage: 5.0,
+      effectiveTaxPercentage: 0.0,
     };
   }
 
-  let fallbackTaxPercentage = 5.0;
+  let fallbackTaxPercentage = 0.0;
   let storedGroupId = null;
   const resolvedLocId = await resolveTaxLocationId(runner, bId, locationId);
 

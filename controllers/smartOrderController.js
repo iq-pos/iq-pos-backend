@@ -816,7 +816,7 @@ async function getSmartOrderCartConfig(req, res) {
     });
 
     const parsedTax = parseFloat(settingsObj.tax_percentage);
-    const taxPercentage = Number.isFinite(parsedTax) ? parsedTax : 5.0;
+    const taxPercentage = Number.isFinite(parsedTax) ? parsedTax : 0.0;
 
     const [bizTaxCfg, productTaxState, smartTaxes, smartTaxGroups] = await Promise.all([
       getBusinessTaxConfig(db, businessId, { locationId: resolvedLocId }),

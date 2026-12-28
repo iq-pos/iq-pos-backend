@@ -44,6 +44,7 @@ const {
   ensureReportGenerationJobsSchema,
   ensureSuperAdminSchema,
   ensureEmailSendersSchema,
+  ensureEnquiriesSchema,
   ensureRefundSchema,
   ensureCashFloatSchema,
   ensureCouponSchema,
@@ -73,6 +74,7 @@ const {
   ensureUnusedColumnsCleanup,
 } = require('./config/ensureSchema');
 const cryptoUtil = require('./utils/cryptoUtil');
+const { validateJwtSecret } = require('./utils/securityConfig');
 const { requireAuth } = require('./middleware/requireAuth');
 const { attachUser } = require('./middleware/attachUser');
 const { requireBusinessId } = require('./middleware/requireBusinessId');
@@ -83,9 +85,14 @@ const multer = require('multer');
 
 // Validate encryption secret on startup — fail fast if missing
 cryptoUtil.validateEncryptionSecret();
+validateJwtSecret();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+// ── Website enquiries (public) ───────────────────────
+// Keep this above the global CORS and body parser: it has stricter rules of its own.
+app.use('/api/public/enquiries', require('./routes/publicEnquiryRoutes'));
 
 // ── Middleware ───────────────────────────────────────
 app.use(
@@ -161,6 +168,10 @@ app.get('/superadmin/email-settings', (req, res) => {
 
 app.get('/superadmin/terminal-management', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'superadmin', 'terminal-management.html'));
+});
+
+app.get('/superadmin/enquiries', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'superadmin', 'enquiries.html'));
 });
 
 app.get('/superadmin/terminals', (req, res) => {
@@ -327,6 +338,8 @@ server.listen(PORT, async () => {
   await ensureSuperAdminSchema();
   // Email senders Gmail OAuth schema
   await ensureEmailSendersSchema();
+  // Website demo and quote enquiries
+  await ensureEnquiriesSchema();
   // Order refunds schema
   await ensureRefundSchema();
   // Cash register shifts & float schema

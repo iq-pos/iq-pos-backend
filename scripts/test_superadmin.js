@@ -1,4 +1,11 @@
 const http = require('http');
+require('dotenv').config();
+
+const REGISTRATION_KEY = process.env.SUPERADMIN_REGISTRATION_KEY;
+if (!REGISTRATION_KEY) {
+  console.error('Set SUPERADMIN_REGISTRATION_KEY in .env before running this test.');
+  process.exit(1);
+}
 
 async function request(options, postData) {
   return new Promise((resolve, reject) => {
@@ -51,10 +58,10 @@ async function runTests() {
   console.log('   Status:', invalidReg.status, invalidReg.json?.message);
   console.log('   Result:', invalidReg.status === 403 ? '✅ Blocked with 403 Forbidden' : '❌ Failed');
 
-  // Test 3: Register with valid secret key 9025420000
+  // Test 3: Register with valid secret key
   const testUsername = 'superadmin_' + Math.floor(Math.random() * 10000);
   const testPassword = 'SecurePassword@123';
-  console.log('\n3. Testing Registration with Correct Secret Key (9025420000):');
+  console.log('\n3. Testing Registration with Correct Secret Key:');
   const validReg = await request({
     host: 'localhost',
     port: 5000,
@@ -62,7 +69,7 @@ async function runTests() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' }
   }, {
-    secret_key: '9025420000',
+    secret_key: REGISTRATION_KEY,
     username: testUsername,
     password: testPassword
   });
@@ -78,7 +85,7 @@ async function runTests() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' }
   }, {
-    secret_key: '9025420000',
+    secret_key: REGISTRATION_KEY,
     username: testUsername,
     password: testPassword
   });

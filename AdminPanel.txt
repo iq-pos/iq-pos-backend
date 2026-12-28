@@ -10,9 +10,9 @@ portal/terminals.html → Used for Adding and Managing Terminals.
 
 Super Admin Registration 
 
-For Super Admin Registration, use the following number as the Unique Key: 
+For Super Admin Registration, use the SUPERADMIN_REGISTRATION_KEY value from the server .env file as the Unique Key. 
 
-9025420000 
+Never write the key itself in this repository. 
 
  
 

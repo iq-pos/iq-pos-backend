@@ -26,6 +26,12 @@ const {
   approveTerminal,
   rejectTerminal,
 } = require('../controllers/superAdminTerminalController');
+const {
+  listEnquiries,
+  getEnquiry,
+  updateEnquiry,
+  exportEnquiries,
+} = require('../controllers/enquiryController');
 
 // Public routes
 router.post('/register', registerSuperAdmin);
@@ -56,6 +62,16 @@ router.get('/terminals/businesses', requireSuperAdmin, getTerminalBusinesses);
 router.get('/terminals/:business_id', requireSuperAdmin, getBusinessTerminals);
 router.post('/terminals/:id/approve', requireSuperAdmin, approveTerminal);
 router.post('/terminals/:id/reject', requireSuperAdmin, rejectTerminal);
+
+// Website enquiries (/export must stay above /:id)
+router.use('/enquiries', requireSuperAdmin, (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+router.get('/enquiries', listEnquiries);
+router.get('/enquiries/export', exportEnquiries);
+router.get('/enquiries/:id', getEnquiry);
+router.patch('/enquiries/:id', updateEnquiry);
 
 module.exports = router;
 
