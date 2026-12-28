@@ -4686,14 +4686,21 @@ async function claimKitchenPrint(req, res) {
 /**
  * Identity of one kitchen line.
  */
-function itemKeyFor(productId, productName, price) {
-  const raw = [
+function itemKeyFor(productId, productName, price, notes = null) {
+  const cleanName = String(productName === null || productName === undefined ? '' : productName)
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+  const cleanNotes = notes === null || notes === undefined
+    ? ''
+    : String(notes).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const base = [
     productId === null || productId === undefined
       ? 0
       : parseInt(productId, 10) || 0,
-    String(productName === null || productName === undefined ? '' : productName),
+    cleanName,
     (Number(price) || 0).toFixed(2),
   ].join('|');
+  const raw = cleanNotes.length > 0 ? `${base}|note:${cleanNotes}` : base;
 
   return crypto.createHash('sha1').update(raw, 'utf8').digest('hex');
 }
@@ -4701,7 +4708,7 @@ function itemKeyFor(productId, productName, price) {
 /** What the table has ordered right now, collapsed by kitchen identity. */
 async function readCurrentKitchenLines(runner, orderId, locationId = null) {
   const [rows] = await runner.execute(
-    `SELECT oi.id, oi.product_id, oi.product_name, oi.quantity, oi.price,
+    `SELECT oi.id, oi.product_id, oi.product_name, oi.quantity, oi.price, oi.notes,
                 oi.product_type, oi.base_price, oi.modifiers_total, oi.combo_items_json,
                 p.category_id, COALESCE(pl_ov.label_printer_enabled, 0) AS label_printer_enabled
            FROM order_items oi
@@ -4717,7 +4724,10 @@ async function readCurrentKitchenLines(runner, orderId, locationId = null) {
 
   const lines = new Map();
   for (const row of rows) {
-    const key = itemKeyFor(row.product_id, row.product_name, row.price);
+    const cleanNotes = row.notes != null && String(row.notes).trim() !== ''
+      ? String(row.notes).trim()
+      : null;
+    const key = itemKeyFor(row.product_id, row.product_name, row.price, cleanNotes);
     const existing = lines.get(key);
     if (existing) {
       existing.quantity += parseInt(row.quantity, 10) || 0;
@@ -4729,6 +4739,7 @@ async function readCurrentKitchenLines(runner, orderId, locationId = null) {
       category_id: row.category_id === null || row.category_id === undefined ? null : parseInt(row.category_id, 10),
       label_printer_enabled: Boolean(row.label_printer_enabled),
       product_name: row.product_name,
+      notes: cleanNotes,
       price: Number(row.price) || 0,
       base_price: row.base_price != null ? Number(row.base_price) : Number(row.price) || 0,
       modifiers_total: Number(row.modifiers_total) || 0,
@@ -4744,17 +4755,21 @@ async function readCurrentKitchenLines(runner, orderId, locationId = null) {
 /** What the kitchen has already been told about this order. */
 async function readSentKitchenLines(runner, orderId) {
   const [rows] = await runner.execute(
-    'SELECT oki.item_key, oki.product_id, oki.product_name, oki.price, oki.sent_quantity, p.category_id FROM order_kitchen_items oki LEFT JOIN products p ON p.id = oki.product_id WHERE oki.order_id = ? ORDER BY oki.id ASC',
+    'SELECT oki.item_key, oki.product_id, oki.product_name, oki.notes, oki.price, oki.sent_quantity, p.category_id FROM order_kitchen_items oki LEFT JOIN products p ON p.id = oki.product_id WHERE oki.order_id = ? ORDER BY oki.id ASC',
     [orderId]
   );
 
   const lines = new Map();
   for (const row of rows) {
+    const cleanNotes = row.notes != null && String(row.notes).trim() !== ''
+      ? String(row.notes).trim()
+      : null;
     lines.set(row.item_key, {
       item_key: row.item_key,
       product_id: row.product_id === null ? null : parseInt(row.product_id, 10),
       category_id: row.category_id === null || row.category_id === undefined ? null : parseInt(row.category_id, 10),
       product_name: row.product_name,
+      notes: cleanNotes,
       price: Number(row.price) || 0,
       quantity: parseInt(row.sent_quantity, 10) || 0,
     });
@@ -4959,19 +4974,24 @@ async function settleKitchenBatch(req, res) {
     }
 
     for (const item of parsed.new_items || []) {
+      const cleanNotes = item.notes != null && String(item.notes).trim() !== ''
+        ? String(item.notes).trim()
+        : null;
       await conn.execute(
         `INSERT INTO order_kitchen_items
-           (order_id, item_key, product_id, product_name, price, sent_quantity)
-         VALUES (?, ?, ?, ?, ?, ?)
+           (order_id, item_key, product_id, product_name, notes, price, sent_quantity)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            sent_quantity = sent_quantity + VALUES(sent_quantity),
            product_name  = VALUES(product_name),
+           notes         = VALUES(notes),
            price         = VALUES(price)`,
         [
           orderId,
           item.item_key,
           item.product_id === null || item.product_id === undefined ? null : item.product_id,
           item.product_name,
+          cleanNotes,
           Number(item.price) || 0,
           parseInt(item.quantity, 10) || 0,
         ]
@@ -5059,7 +5079,7 @@ async function attachKitchenSentItems(orders) {
   if (ids.length === 0) return;
 
   const [rows] = await db.query(
-    `SELECT oki.order_id, oki.item_key, oki.product_id, oki.product_name, oki.price, oki.sent_quantity, p.category_id
+    `SELECT oki.order_id, oki.item_key, oki.product_id, oki.product_name, oki.notes, oki.price, oki.sent_quantity, p.category_id
      FROM order_kitchen_items oki
      LEFT JOIN products p ON p.id = oki.product_id
      WHERE oki.order_id IN (?) AND oki.sent_quantity > 0
@@ -5069,12 +5089,16 @@ async function attachKitchenSentItems(orders) {
 
   const byOrder = new Map();
   for (const row of rows) {
+    const cleanNotes = row.notes != null && String(row.notes).trim() !== ''
+      ? String(row.notes).trim()
+      : null;
     const list = byOrder.get(row.order_id) || [];
     list.push({
       item_key: row.item_key,
       product_id: row.product_id === null ? null : parseInt(row.product_id, 10),
       category_id: row.category_id === null ? null : parseInt(row.category_id, 10),
       product_name: row.product_name,
+      notes: cleanNotes,
       price: Number(row.price) || 0,
       quantity: parseInt(row.sent_quantity, 10) || 0,
     });
@@ -5485,6 +5509,7 @@ async function appendItemsToTableOrder(req, res) {
         quantity: qty,
         price,
         total: round2(price * qty),
+        notes: newItem.notes != null && String(newItem.notes).trim() !== '' ? String(newItem.notes).trim() : null,
       };
     });
 
@@ -5519,7 +5544,7 @@ async function appendItemsToTableOrder(req, res) {
     });
     const appendUpdatedStocks = appendStockRes.updatedStocks || [];
 
-    // Merge new items into existing items (matching price & variation so variants do not collide)
+    // Merge new items into existing items (matching price, variation, & notes so distinct lines do not collide)
     for (const newItem of normalizedAppendItems) {
       const prodId = newItem.product_id;
       const varId = newItem.variation_id || null;
@@ -5527,12 +5552,16 @@ async function appendItemsToTableOrder(req, res) {
       const qty = newItem.quantity;
       const price = newItem.price;
       const itemTotal = newItem.total;
+      const itemNotes = newItem.notes != null && String(newItem.notes).trim() !== ''
+        ? String(newItem.notes).trim()
+        : null;
 
       const matchIndex = existingItems.findIndex(
         (ei) =>
           (ei.product_id === prodId || (ei.product_id == null && prodId == null)) &&
           ((ei.variation_id || null) === varId) &&
           ei.product_name === prodName &&
+          ((ei.notes != null && String(ei.notes).trim() !== '' ? String(ei.notes).trim() : null) === itemNotes) &&
           Math.abs((parseFloat(ei.price) || 0) - price) < 0.005
       );
 
@@ -5557,8 +5586,8 @@ async function appendItemsToTableOrder(req, res) {
         const [insertRes] = await appendConn.execute(
           `INSERT INTO order_items
                  (order_id, business_id, location_id, product_id, variation_id, variation_sku, variation_barcode, variation_label, variation_options_json,
-                  product_name, quantity, price, total, product_type, base_price, modifiers_total, combo_items_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  product_name, quantity, price, total, product_type, base_price, modifiers_total, combo_items_json, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             orderId,
             bId,
@@ -5579,6 +5608,7 @@ async function appendItemsToTableOrder(req, res) {
             newItem.base_price != null ? newItem.base_price : price,
             newItem.modifiers_total != null ? newItem.modifiers_total : 0,
             newItem.combo_items_json || null,
+            itemNotes,
           ]
         );
         await persistOrderItemModifiers(
@@ -5606,6 +5636,7 @@ async function appendItemsToTableOrder(req, res) {
           base_price: newItem.base_price != null ? newItem.base_price : price,
           modifiers_total: newItem.modifiers_total != null ? newItem.modifiers_total : 0,
           combo_items_json: newItem.combo_items_json || null,
+          notes: itemNotes,
         });
       }
     }

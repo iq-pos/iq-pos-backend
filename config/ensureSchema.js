@@ -4873,6 +4873,10 @@ async function ensureOfflinePosSchema() {
       await ensureColumn('order_items', 'notes', 'TEXT NULL');
     }
 
+    if (await tableExists('order_kitchen_items')) {
+      await ensureColumn('order_kitchen_items', 'notes', 'TEXT NULL');
+    }
+
     if (await tableExists('kitchen_tickets')) {
       await ensureColumnLength('kitchen_tickets', 'order_number', 'VARCHAR(50) NOT NULL', 50);
       await ensureColumn('kitchen_tickets', 'client_order_uuid', 'VARCHAR(64) NULL');

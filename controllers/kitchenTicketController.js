@@ -50,10 +50,14 @@ function normalizeVoidItem(vi) {
   if (!vi || typeof vi !== 'object') return null;
   const qty = parseInt(vi.quantity, 10) || 0;
   if (qty <= 0) return null;
+  const cleanNotes = vi.notes != null && String(vi.notes).trim() !== ''
+    ? String(vi.notes).trim()
+    : null;
   return {
     item_key: vi.item_key || null,
     product_id: vi.product_id === null || vi.product_id === undefined ? null : parseInt(vi.product_id, 10),
     product_name: vi.product_name != null ? String(vi.product_name) : 'Product',
+    notes: cleanNotes,
     price: Number(vi.price) || 0,
     quantity: qty,
   };
@@ -69,7 +73,9 @@ function mergeVoidItems(baseList = [], incomingList = []) {
       const existing = merged.find(
         (item) =>
           (item.item_key && vi.item_key && item.item_key === vi.item_key) ||
-          (item.product_name === vi.product_name && Number(item.price) === Number(vi.price))
+          (item.product_name === vi.product_name &&
+            (item.notes || null) === (vi.notes || null) &&
+            Number(item.price) === Number(vi.price))
       );
       if (existing) {
         existing.quantity += vi.quantity;
@@ -459,7 +465,7 @@ async function createTicketForOrder({
         const [orderItemRows] = await db.execute(
           `SELECT id, product_id, variation_id, variation_sku, variation_barcode, variation_label,
                   product_name, quantity, price, total,
-                  product_type, base_price, modifiers_total, combo_items_json
+                  product_type, base_price, modifiers_total, combo_items_json, notes
              FROM order_items
             WHERE order_id = ?
             ORDER BY id ASC`,
