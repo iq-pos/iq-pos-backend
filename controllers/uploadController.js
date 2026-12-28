@@ -24,9 +24,11 @@ const storage = multer.diskStorage({
 // user's device, so the extension alone is not trusted.
 const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
+const MAX_IMAGE_SIZE = 1 * 1024 * 1024; // 1MB limit
+
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
+  limits: { fileSize: MAX_IMAGE_SIZE }, // 1MB limit
   fileFilter: function (req, file, cb) {
     if (ALLOWED_MIME.includes(file.mimetype)) return cb(null, true);
     cb(new Error('UNSUPPORTED_FILE_TYPE'));
@@ -71,7 +73,7 @@ function handleUploadError(err, req, res, next) {
   if (err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({
       success: false,
-      message: 'Image is larger than 5 MB. Please pick a smaller file.',
+      message: 'Image must be 1 MB or smaller. Please pick a smaller file.',
     });
   }
 

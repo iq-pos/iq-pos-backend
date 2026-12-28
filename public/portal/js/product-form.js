@@ -280,6 +280,7 @@
           '<span class="image-state" data-role="image-state">' +
             (previewSrc ? 'Uploaded' : (compact ? 'None' : 'No image selected')) +
           '</span>' +
+          '<small style="color:#6b7280;font-size:11px;display:block;margin-top:2px;">Max 1 MB</small>' +
         '</div>' +
         // Preview box is hidden by default (CSS display:none) and shown once a
         // URL is set. Always rendered so products.js can find it by selector.
@@ -514,7 +515,12 @@
    * Not routed through Portal.Api: that helper sends JSON, and this is
    * multipart. The session header is attached the same way.
    */
+  var MAX_IMAGE_BYTES = 1 * 1024 * 1024; // 1 MB limit
+
   function uploadImage(file) {
+    if (file && file.size > MAX_IMAGE_BYTES) {
+      return Promise.reject(new Error('Image must be 1 MB or smaller. Please select a smaller file.'));
+    }
     var data = new FormData();
     data.append('image', file);
 
@@ -542,6 +548,7 @@
     emptyCategory: emptyCategory,
     validateCategory: validateCategory,
     categoryToPayload: categoryToPayload,
+    MAX_IMAGE_BYTES: MAX_IMAGE_BYTES,
     uploadImage: uploadImage,
     normalizeImageUrl: normalizeImageUrl,
   };

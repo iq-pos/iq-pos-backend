@@ -1389,6 +1389,12 @@
     var file = input.files && input.files[0];
     if (!file) return;
 
+    if (file.size > (Form.MAX_IMAGE_BYTES || 1 * 1024 * 1024)) {
+      input.value = '';
+      toast('Image must be 1 MB or smaller. Please select a smaller file.', 'error');
+      return;
+    }
+
     // Walk up to find the closest .field or .bulk-cell container
     var fieldWrap = input.closest('.bulk-cell') || input.closest('.field') || null;
     if (!fieldWrap) fieldWrap = input.parentNode;
