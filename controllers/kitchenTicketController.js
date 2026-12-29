@@ -1287,6 +1287,23 @@ async function getKitchenTickets(req, res) {
             [ticket.order_id]
           );
           itemsList = orderItems;
+        } else if (
+          Array.isArray(itemsList) &&
+          itemsList.length > 0 &&
+          ticket.order_id &&
+          itemsList.some((it) => it && it.id && it.notes === undefined)
+        ) {
+          // Backfill item notes for legacy ticket JSON snapshots created before notes were selected.
+          const [noteRows] = await db.execute(
+            'SELECT id, notes FROM order_items WHERE order_id = ?',
+            [ticket.order_id]
+          );
+          const noteById = new Map(noteRows.map((r) => [Number(r.id), r.notes]));
+          for (const it of itemsList) {
+            if (it && it.id && it.notes === undefined && noteById.has(Number(it.id))) {
+              it.notes = noteById.get(Number(it.id));
+            }
+          }
         }
         if (Array.isArray(itemsList) && itemsList.length > 0) {
           await attachOrderItemModifiersAndCombos(db, itemsList);
