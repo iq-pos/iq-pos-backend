@@ -3,6 +3,82 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 
 const GENERATED_REPORTS_ROOT = path.resolve(__dirname, '../storage/generated-reports');
+const TAMIL_FONT_REGULAR = path.resolve(__dirname, '../assets/fonts/NotoSansTamil-Regular.ttf');
+const TAMIL_FONT_BOLD = path.resolve(__dirname, '../assets/fonts/NotoSansTamil-Bold.ttf');
+const TAMIL_CHAR_RE = /[\u0B80-\u0BFF]/;
+const TAMIL_RUN_RE = /([\u0B80-\u0BFF]+|[^\u0B80-\u0BFF]+)/g;
+
+function hasTamilText(text) {
+  return typeof text === 'string' && TAMIL_CHAR_RE.test(text);
+}
+
+function registerTamilFonts(doc) {
+  try {
+    if (fs.existsSync(TAMIL_FONT_REGULAR)) {
+      doc.registerFont('NotoSansTamil', TAMIL_FONT_REGULAR);
+    }
+    if (fs.existsSync(TAMIL_FONT_BOLD)) {
+      doc.registerFont('NotoSansTamil-Bold', TAMIL_FONT_BOLD);
+    }
+    doc.__hasTamilFonts =
+      fs.existsSync(TAMIL_FONT_REGULAR) && fs.existsSync(TAMIL_FONT_BOLD);
+  } catch (err) {
+    doc.__hasTamilFonts = false;
+    console.warn('reportPdfGenerator: could not register NotoSansTamil font:', err.message);
+  }
+}
+
+/**
+ * Renders text that may mix English/Latin and Tamil scripts.
+ *
+ * PDFKit's fontkit shaper picks the script from the first character of each
+ * `.text()` call — passing `"Parotta பரோட்டா"` in one call skips Tamil Indic
+ * vowel reordering (`ரோ`). Splitting into contiguous pure-Tamil runs rendered
+ * with `NotoSansTamil` and Latin runs rendered with `Helvetica` ensures both
+ * accurate OpenType shaping and crisp Latin typography.
+ */
+function renderTextWithTamil(doc, rawText, x, y, options = {}, isBold = false) {
+  const text = String(rawText ?? '');
+  const latinFont = isBold ? 'Helvetica-Bold' : 'Helvetica';
+  const tamilFont = isBold ? 'NotoSansTamil-Bold' : 'NotoSansTamil';
+
+  if (!doc.__hasTamilFonts || !hasTamilText(text)) {
+    doc.font(latinFont).text(text, x, y, options);
+    return;
+  }
+
+  const runs = text.match(TAMIL_RUN_RE) || [text];
+  if (runs.length === 1) {
+    doc.font(hasTamilText(runs[0]) ? tamilFont : latinFont).text(runs[0], x, y, options);
+    return;
+  }
+
+  const baseOpts = { ...options };
+  delete baseOpts.continued;
+  runs.forEach((run, idx) => {
+    const isLast = idx === runs.length - 1;
+    const runFont = hasTamilText(run) ? tamilFont : latinFont;
+    doc.font(runFont);
+    if (idx === 0) {
+      doc.text(run, x, y, { ...baseOpts, continued: !isLast });
+    } else {
+      doc.text(run, { ...baseOpts, continued: !isLast });
+    }
+  });
+}
+
+function measureTextHeightWithTamil(doc, rawText, width, fontSize, isBold = false) {
+  const text = String(rawText ?? '');
+  const useTamil = doc.__hasTamilFonts && hasTamilText(text);
+  const fontName = useTamil
+    ? isBold
+      ? 'NotoSansTamil-Bold'
+      : 'NotoSansTamil'
+    : isBold
+      ? 'Helvetica-Bold'
+      : 'Helvetica';
+  return doc.font(fontName).fontSize(fontSize).heightOfString(text, { width });
+}
 
 const REPORT_TITLES = {
   today: "Today's Sales & Z-Report",
@@ -60,14 +136,11 @@ function drawSectionHeading(doc, title, subtitleRight = '') {
   doc.moveDown(0.5);
   const y = doc.y;
   doc.save();
-  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(11);
-  doc.text(title, startX, y, { width: usableWidth * 0.72, align: 'left' });
+  doc.fillColor('#0f172a').fontSize(11);
+  renderTextWithTamil(doc, title, startX, y, { width: usableWidth * 0.72, align: 'left' }, true);
   if (subtitleRight) {
-    doc
-      .fillColor('#64748b')
-      .font('Helvetica')
-      .fontSize(8.5)
-      .text(subtitleRight, startX, y + 2, { width: usableWidth, align: 'right' });
+    doc.fillColor('#64748b').fontSize(8.5);
+    renderTextWithTamil(doc, subtitleRight, startX, y + 2, { width: usableWidth, align: 'right' }, false);
   }
   doc
     .moveTo(startX, y + 15)
@@ -126,17 +199,14 @@ function drawStyledTable(doc, columns, rows, emptyText = 'No records for this pe
 
   rows.forEach((row, rIdx) => {
     const variant = row.__variant || 'normal';
-    const fontName =
-      variant === 'total' || variant === 'net' || variant === 'subbold'
-        ? 'Helvetica-Bold'
-        : 'Helvetica';
+    const isBoldRow =
+      variant === 'total' || variant === 'net' || variant === 'subbold';
     const fontSize = variant === 'net' ? 9 : 8.5;
 
-    doc.font(fontName).fontSize(fontSize);
     let rowHeight = 20;
     columns.forEach((col, cIdx) => {
       const cellText = String(row[col.key] ?? '');
-      const h = doc.heightOfString(cellText, { width: colWidths[cIdx] - 10 });
+      const h = measureTextHeightWithTamil(doc, cellText, colWidths[cIdx] - 10, fontSize, isBoldRow);
       rowHeight = Math.max(rowHeight, Math.ceil(h) + 10);
     });
 
@@ -166,14 +236,18 @@ function drawStyledTable(doc, columns, rows, emptyText = 'No records for this pe
       const textColor =
         (row.__colors && row.__colors[col.key]) ||
         (variant === 'net' ? '#047857' : variant === 'indent' ? '#475569' : '#0f172a');
-      doc
-        .font(fontName)
-        .fontSize(fontSize)
-        .fillColor(textColor)
-        .text(cellText, x + 5, y + 5, {
+      doc.fontSize(fontSize).fillColor(textColor);
+      renderTextWithTamil(
+        doc,
+        cellText,
+        x + 5,
+        y + 5,
+        {
           width: w - 10,
           align: col.align || 'left',
-        });
+        },
+        isBoldRow
+      );
       x += w;
     });
     doc.restore();
@@ -193,34 +267,35 @@ function drawDocumentBanner(doc, meta) {
   doc.save();
   doc.roundedRect(startX, boxY, usableWidth, boxH, 6).fill('#0f172a');
 
-  doc
-    .fillColor('#34d399')
-    .font('Helvetica-Bold')
-    .fontSize(8.5)
-    .text(String(meta.businessName || 'Restaurant POS').toUpperCase(), startX + 14, boxY + 11, {
-      width: usableWidth * 0.65,
-    });
+  doc.fillColor('#34d399').fontSize(8.5);
+  renderTextWithTamil(
+    doc,
+    String(meta.businessName || 'Restaurant POS').toUpperCase(),
+    startX + 14,
+    boxY + 11,
+    { width: usableWidth * 0.65 },
+    true
+  );
 
-  doc
-    .fillColor('#ffffff')
-    .font('Helvetica-Bold')
-    .fontSize(15)
-    .text(meta.title || getReportTitle(meta.reportType), startX + 14, boxY + 24, {
-      width: usableWidth * 0.68,
-    });
+  doc.fillColor('#ffffff').fontSize(15);
+  renderTextWithTamil(
+    doc,
+    meta.title || getReportTitle(meta.reportType),
+    startX + 14,
+    boxY + 24,
+    { width: usableWidth * 0.68 },
+    true
+  );
 
-  doc
-    .fillColor('#cbd5e1')
-    .font('Helvetica')
-    .fontSize(9)
-    .text(
-      `Date Range: ${meta.rangeLabel}${meta.locationName ? `  |  Location: ${meta.locationName}` : ''}`,
-      startX + 14,
-      boxY + 46,
-      {
-        width: usableWidth * 0.68,
-      }
-    );
+  doc.fillColor('#cbd5e1').fontSize(9);
+  renderTextWithTamil(
+    doc,
+    `Date Range: ${meta.rangeLabel}${meta.locationName ? `  |  Location: ${meta.locationName}` : ''}`,
+    startX + 14,
+    boxY + 46,
+    { width: usableWidth * 0.68 },
+    false
+  );
 
   const rightX = startX + usableWidth * 0.56;
   const rightW = usableWidth * 0.44 - 14;
@@ -275,24 +350,25 @@ function drawKpiRow(doc, cards) {
         width: cardW - 16,
         lineBreak: false,
       });
-    doc
-      .fillColor(c.valueColor || '#0f172a')
-      .font('Helvetica-Bold')
-      .fontSize(11)
-      .text(String(c.value ?? ''), x + 8, y + 19, {
-        width: cardW - 16,
-        lineBreak: false,
-      });
+    doc.fillColor(c.valueColor || '#0f172a').fontSize(11);
+    renderTextWithTamil(
+      doc,
+      String(c.value ?? ''),
+      x + 8,
+      y + 19,
+      { width: cardW - 16, lineBreak: false },
+      true
+    );
     if (c.sub) {
-      doc
-        .fillColor('#64748b')
-        .font('Helvetica')
-        .fontSize(7)
-        .text(String(c.sub), x + 8, y + 34, {
-          width: cardW - 16,
-          lineBreak: false,
-          ellipsis: true,
-        });
+      doc.fillColor('#64748b').fontSize(7);
+      renderTextWithTamil(
+        doc,
+        String(c.sub),
+        x + 8,
+        y + 34,
+        { width: cardW - 16, lineBreak: false, ellipsis: true },
+        false
+      );
     }
   });
   doc.restore();
@@ -857,6 +933,7 @@ async function generateReportPdfToFile({
       stream.on('finish', resolve);
 
       doc.pipe(stream);
+      registerTamilFonts(doc);
 
       drawDocumentBanner(doc, {
         ...meta,
