@@ -338,6 +338,28 @@
       color: var(--text-med);
       font-weight: 600;
     }
+
+    /* ── Pending Emergency Train Interval Picker ─────────── */
+    .train-interval-pill {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .train-interval-pill:hover {
+      border-color: #94a3b8;
+      background: #f8fafc;
+    }
+    .train-interval-pill.active {
+      border-color: var(--green);
+      background: var(--green);
+      color: #ffffff;
+    }
   </style>
 </head>
 <body>
@@ -362,6 +384,9 @@
       <div class="settings-tabs">
         <button class="settings-tab active" data-tab="tax">
           <span>Tax Configuration</span>
+        </button>
+        <button class="settings-tab" data-tab="pending-train">
+          <span>Pending Emergency Train</span>
         </button>
         <button class="settings-tab" data-tab="payments">
           <span>Payment Configuration</span>
@@ -503,6 +528,69 @@
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════ -->
+      <!-- TAB: PENDING EMERGENCY TRAIN                           -->
+      <!-- ══════════════════════════════════════════════════════ -->
+      <div class="tab-content" id="tab-pane-pending-train">
+        <div class="card" style="max-width: 720px;">
+          <div class="card-header" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <span class="card-title">Pending Emergency Train</span>
+              <div style="font-size: 12.5px; color: var(--text-med); margin-top: 2px;">
+                Display a scrolling bar below the POS header for pending orders and non-completed delivery orders.
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span id="pending-train-status-label" style="font-size: 13px; font-weight: 700; color: var(--text-med);">Disabled</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggle-pending-train-enabled" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+          <div style="padding: 20px;">
+            <p style="color: var(--text-med); font-size: 13.5px; margin-bottom: 18px;">
+              When enabled, the POS polls pending <strong>Quick Sale</strong>, <strong>Smart Ordering</strong>, and active <strong>Delivery</strong> orders in the background every 5 minutes and shows a compact train bar with a <strong>View</strong> count popup across the app.
+            </p>
+
+            <div id="pending-train-interval-section" style="display: none; margin-bottom: 18px; padding: 16px; border-radius: 12px; background: #f8fafc; border: 1px solid #e2e8f0;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <strong style="font-size: 13.5px; color: var(--text);">Train Display Interval</strong>
+                <span id="pending-train-interval-badge" class="channel-badge channel-both">Every 30 seconds</span>
+              </div>
+              <p style="font-size: 12.5px; color: var(--text-med); margin: 6px 0 14px;">
+                Choose how often the scrolling train bar replays cached pending orders below the header (default: 30 Sec).
+              </p>
+
+              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="train-interval-pill" data-train-interval="15">15 Sec</button>
+                <button type="button" class="train-interval-pill active" data-train-interval="30">30 Sec</button>
+                <button type="button" class="train-interval-pill" data-train-interval="60">1 Min</button>
+                <button type="button" class="train-interval-pill" data-train-interval="custom">Custom</button>
+              </div>
+
+              <div id="pending-train-custom-wrap" style="display: none; margin-top: 14px; padding: 12px; border-radius: 10px; background: #ffffff; border: 1px solid #e2e8f0; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <label for="pending-train-custom-mins" style="font-size: 12.5px; font-weight: 700; color: var(--text); margin: 0;">Custom Interval</label>
+                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-train-mins-dec" style="min-width: 34px;">−</button>
+                  <input type="number" id="pending-train-custom-mins" min="1" max="60" step="1" value="1" class="form-control" style="width: 84px; text-align: center; font-weight: 700; padding: 6px 8px;" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-train-mins-inc" style="min-width: 34px;">+</button>
+                </div>
+                <span style="font-size: 12px; color: var(--text-med);">minutes (range: 1–60)</span>
+              </div>
+
+              <div style="margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 12px; font-weight: 600;">
+                Background API refresh runs every 5 minutes while enabled.
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-primary" id="btn-save-pending-train">
+              Save Pending Emergency Train
+            </button>
           </div>
         </div>
       </div>

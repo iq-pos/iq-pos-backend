@@ -51,6 +51,7 @@
   var tabButtons = document.querySelectorAll('.settings-tab');
   var tabPanes = {
     tax: document.getElementById('tab-pane-tax'),
+    'pending-train': document.getElementById('tab-pane-pending-train'),
     payments: document.getElementById('tab-pane-payments'),
     roundoff: document.getElementById('tab-pane-roundoff'),
     points: document.getElementById('tab-pane-points'),
@@ -1648,6 +1649,187 @@ if (btnSaveCommission) {
 }
 
 // ══════════════════════════════════════════════════════════
+// PENDING EMERGENCY TRAIN CONFIGURATION
+// ══════════════════════════════════════════════════════════
+var togglePendingTrainEnabled = document.getElementById('toggle-pending-train-enabled');
+var pendingTrainStatusLabel = document.getElementById('pending-train-status-label');
+var pendingTrainIntervalSection = document.getElementById('pending-train-interval-section');
+var pendingTrainIntervalBadge = document.getElementById('pending-train-interval-badge');
+var pendingTrainCustomWrap = document.getElementById('pending-train-custom-wrap');
+var pendingTrainCustomMinsInput = document.getElementById('pending-train-custom-mins');
+var btnTrainMinsDec = document.getElementById('btn-train-mins-dec');
+var btnTrainMinsInc = document.getElementById('btn-train-mins-inc');
+var trainIntervalPills = document.querySelectorAll('.train-interval-pill');
+var btnSavePendingTrain = document.getElementById('btn-save-pending-train');
+
+var TRAIN_INTERVAL_PRESETS = [15, 30, 60];
+var currentPendingTrainEnabled = false;
+var currentPendingTrainIntervalSeconds = 30;
+var currentPendingTrainIsCustom = false;
+
+function formatPendingTrainInterval(seconds) {
+  var sec = Number(seconds) || 30;
+  if (sec < 60) return sec + ' seconds';
+  if (sec % 60 === 0) {
+    var mins = sec / 60;
+    return mins === 1 ? '1 minute' : mins + ' minutes';
+  }
+  return sec + 's';
+}
+
+function renderPendingTrainUI() {
+  if (togglePendingTrainEnabled) togglePendingTrainEnabled.checked = currentPendingTrainEnabled;
+  if (pendingTrainStatusLabel) pendingTrainStatusLabel.textContent = currentPendingTrainEnabled ? 'Enabled' : 'Disabled';
+  if (pendingTrainIntervalSection) {
+    pendingTrainIntervalSection.style.display = currentPendingTrainEnabled ? 'block' : 'none';
+  }
+  if (pendingTrainIntervalBadge) {
+    pendingTrainIntervalBadge.textContent = 'Every ' + formatPendingTrainInterval(currentPendingTrainIntervalSeconds);
+  }
+  trainIntervalPills.forEach(function (btn) {
+    var val = btn.getAttribute('data-train-interval');
+    var active = (val === 'custom')
+      ? currentPendingTrainIsCustom
+      : (!currentPendingTrainIsCustom && Number(val) === currentPendingTrainIntervalSeconds);
+    btn.classList.toggle('active', active);
+  });
+  if (pendingTrainCustomWrap) {
+    pendingTrainCustomWrap.style.display = (currentPendingTrainEnabled && currentPendingTrainIsCustom) ? 'flex' : 'none';
+  }
+}
+
+function loadPendingTrainSettings(settings, fullData) {
+  var raw = (settings && settings.pending_emergency_train_enabled !== undefined)
+    ? settings.pending_emergency_train_enabled
+    : (fullData && fullData.pending_emergency_train_enabled !== undefined ? fullData.pending_emergency_train_enabled : false);
+  currentPendingTrainEnabled = raw === true || raw === 1 || raw === '1' || String(raw).toLowerCase() === 'true';
+
+  var rawInt = (settings && settings.pending_emergency_train_interval_seconds !== undefined)
+    ? settings.pending_emergency_train_interval_seconds
+    : (fullData && fullData.pending_emergency_train_interval_seconds !== undefined ? fullData.pending_emergency_train_interval_seconds : 30);
+  var parsedInt = parseInt(String(rawInt).trim(), 10);
+  var safeInt = (isFinite(parsedInt) && parsedInt >= 15) ? Math.min(3600, parsedInt) : 30;
+  var isPreset = TRAIN_INTERVAL_PRESETS.indexOf(safeInt) !== -1;
+
+  currentPendingTrainIntervalSeconds = safeInt;
+  currentPendingTrainIsCustom = !isPreset;
+  if (pendingTrainCustomMinsInput) {
+    pendingTrainCustomMinsInput.value = isPreset ? '1' : String(Math.min(60, Math.max(1, Math.round(safeInt / 60))));
+  }
+  renderPendingTrainUI();
+}
+
+if (togglePendingTrainEnabled) {
+  togglePendingTrainEnabled.addEventListener('change', function () {
+    currentPendingTrainEnabled = Boolean(togglePendingTrainEnabled.checked);
+    renderPendingTrainUI();
+  });
+}
+
+trainIntervalPills.forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    var val = btn.getAttribute('data-train-interval');
+    if (val === 'custom') {
+      currentPendingTrainIsCustom = true;
+      var parsed = parseInt(String(pendingTrainCustomMinsInput ? pendingTrainCustomMinsInput.value : '').trim(), 10);
+      var nextMins = (isFinite(parsed) && parsed >= 1 && parsed <= 60)
+        ? parsed
+        : Math.min(60, Math.max(1, Math.round(currentPendingTrainIntervalSeconds / 60)));
+      if (pendingTrainCustomMinsInput) pendingTrainCustomMinsInput.value = String(nextMins);
+      currentPendingTrainIntervalSeconds = nextMins * 60;
+    } else {
+      currentPendingTrainIsCustom = false;
+      currentPendingTrainIntervalSeconds = Number(val) || 30;
+    }
+    renderPendingTrainUI();
+  });
+});
+
+if (btnTrainMinsDec) {
+  btnTrainMinsDec.addEventListener('click', function () {
+    var cur = parseInt(String(pendingTrainCustomMinsInput ? pendingTrainCustomMinsInput.value : '1').trim(), 10) || 1;
+    var next = Math.max(1, cur - 1);
+    if (pendingTrainCustomMinsInput) pendingTrainCustomMinsInput.value = String(next);
+    currentPendingTrainIntervalSeconds = next * 60;
+    renderPendingTrainUI();
+  });
+}
+
+if (btnTrainMinsInc) {
+  btnTrainMinsInc.addEventListener('click', function () {
+    var cur = parseInt(String(pendingTrainCustomMinsInput ? pendingTrainCustomMinsInput.value : '1').trim(), 10) || 1;
+    var next = Math.min(60, cur + 1);
+    if (pendingTrainCustomMinsInput) pendingTrainCustomMinsInput.value = String(next);
+    currentPendingTrainIntervalSeconds = next * 60;
+    renderPendingTrainUI();
+  });
+}
+
+if (pendingTrainCustomMinsInput) {
+  pendingTrainCustomMinsInput.addEventListener('input', function () {
+    var parsed = parseInt(String(pendingTrainCustomMinsInput.value).trim(), 10);
+    if (isFinite(parsed) && parsed >= 1 && parsed <= 60) {
+      currentPendingTrainIntervalSeconds = parsed * 60;
+      if (pendingTrainIntervalBadge) {
+        pendingTrainIntervalBadge.textContent = 'Every ' + formatPendingTrainInterval(currentPendingTrainIntervalSeconds);
+      }
+    }
+  });
+}
+
+if (btnSavePendingTrain) {
+  btnSavePendingTrain.addEventListener('click', function () {
+    var intervalToSave = currentPendingTrainIntervalSeconds;
+    if (currentPendingTrainEnabled) {
+      if (currentPendingTrainIsCustom) {
+        var parsedMins = parseInt(String(pendingTrainCustomMinsInput ? pendingTrainCustomMinsInput.value : '').trim(), 10);
+        if (!isFinite(parsedMins) || parsedMins < 1 || parsedMins > 60) {
+          toast('Enter a valid custom interval between 1 and 60 minutes.', 'error');
+          return;
+        }
+        intervalToSave = parsedMins * 60;
+      } else if (TRAIN_INTERVAL_PRESETS.indexOf(intervalToSave) === -1) {
+        intervalToSave = 30;
+      }
+    }
+
+    btnSavePendingTrain.disabled = true;
+    btnSavePendingTrain.textContent = 'Saving…';
+
+    Api.post(withBizQuery(API_SETTINGS), {
+      business_id: businessId,
+      settings: {
+        pending_emergency_train_enabled: currentPendingTrainEnabled ? 'true' : 'false',
+        pending_emergency_train_interval_seconds: String(intervalToSave),
+      },
+    })
+      .then(function () {
+        btnSavePendingTrain.disabled = false;
+        btnSavePendingTrain.textContent = 'Save Pending Emergency Train';
+        currentPendingTrainIntervalSeconds = intervalToSave;
+        var isPresetSaved = TRAIN_INTERVAL_PRESETS.indexOf(intervalToSave) !== -1;
+        currentPendingTrainIsCustom = !isPresetSaved;
+        if (!isPresetSaved && pendingTrainCustomMinsInput) {
+          pendingTrainCustomMinsInput.value = String(Math.min(60, Math.max(1, Math.round(intervalToSave / 60))));
+        }
+        renderPendingTrainUI();
+        toast(
+          currentPendingTrainEnabled
+            ? 'Pending Emergency Train saved — displays every ' + formatPendingTrainInterval(intervalToSave) + '.'
+            : 'Pending Emergency Train disabled and saved.',
+          'success'
+        );
+      })
+      .catch(function (err) {
+        console.error(err);
+        btnSavePendingTrain.disabled = false;
+        btnSavePendingTrain.textContent = 'Save Pending Emergency Train';
+        toast(err.message || 'Failed to save Pending Emergency Train setting.', 'error');
+      });
+  });
+}
+
+// ══════════════════════════════════════════════════════════
 // INITIAL DATA FETCH
 // ══════════════════════════════════════════════════════════
 function initAllSettings() {
@@ -1657,6 +1839,7 @@ function initAllSettings() {
         loadTaxSettings(data.settings);
         loadRoundOffSettings(data.settings);
         loadPointsSettings(data.settings, data);
+        loadPendingTrainSettings(data.settings, data);
       } else {
         fetchTaxSettings();
       }

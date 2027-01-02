@@ -6,6 +6,7 @@ const {
   createTakeawayOrder,
   getOrders,
   getOrderStats,
+  getPendingEmergencyTrainOrders,
   deleteCancelledOrders,
   deleteOrderById,
   getOrderById,
@@ -37,6 +38,7 @@ router.get('/',                       getOrders);
 router.get('/smart-ordering',         getOrders);
 router.get('/customer-history',       getCustomerOrders);
 router.get('/stats',                  getOrderStats);
+router.get('/pending-train',          getPendingEmergencyTrainOrders);
 router.post('/sync-batch',              syncOrdersBatch);
 router.post('/verify-sync',             verifyOfflineOrdersSync);
 router.post('/resolve-sync-conflict',   resolveSyncConflict);

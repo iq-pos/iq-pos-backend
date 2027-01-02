@@ -3196,6 +3196,95 @@ async function getOrders(req, res) {
   }
 }
 
+// GET /api/orders/pending-train - Lightweight pending & active delivery list for POS train overlay
+async function getPendingEmergencyTrainOrders(req, res) {
+  try {
+    const resolvedBizId =
+      req.businessId || (req.user && req.user.business_id) || req.query?.business_id;
+    if (!resolvedBizId) {
+      return res.status(400).json({ success: false, message: 'Business ID is required.' });
+    }
+
+    const txLocFilter = buildLocationFilterSql('location_id', req);
+    const doLocFilter = buildLocationFilterSql('location_id', req);
+
+    const [[txRows], [deliveryRows]] = await Promise.all([
+      db.execute(
+        `SELECT order_number,
+                order_status,
+                CASE
+                  WHEN order_source = 'Smart Ordering'
+                    OR terminal_name = 'Smart Ordering'
+                    OR terminal_type = 'SmartOrdering'
+                    THEN 'SmartOrdering'
+                  ELSE order_type
+                END AS order_type
+           FROM transactions
+          WHERE business_id = ?
+            AND ${txLocFilter.clause}
+            AND order_status = 'Pending'
+            AND order_type NOT IN ('Delivery', 'DineIn')
+          ORDER BY created_at DESC, id DESC`,
+        [resolvedBizId, ...txLocFilter.params]
+      ),
+      db.execute(
+        `SELECT order_number,
+                delivery_status AS order_status,
+                'Delivery' AS order_type
+           FROM delivery_orders
+          WHERE business_id = ?
+            AND ${doLocFilter.clause}
+            AND delivery_status NOT IN ('Completed', 'Cancelled')
+          ORDER BY created_at DESC, id DESC`,
+        [resolvedBizId, ...doLocFilter.params]
+      ),
+    ]);
+
+    let quickSale = 0;
+    let smartOrdering = 0;
+    let delivery = 0;
+    const orders = [];
+
+    for (const row of txRows || []) {
+      const orderType = String(row.order_type || 'QuickSale');
+      if (orderType === 'SmartOrdering') smartOrdering += 1;
+      else quickSale += 1;
+      orders.push({
+        order_number: String(row.order_number || ''),
+        order_status: String(row.order_status || 'Pending'),
+        order_type: orderType,
+      });
+    }
+
+    for (const row of deliveryRows || []) {
+      delivery += 1;
+      orders.push({
+        order_number: String(row.order_number || ''),
+        order_status: String(row.order_status || 'Pending'),
+        order_type: 'Delivery',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      orders,
+      counts: {
+        quick_sale: quickSale,
+        delivery,
+        smart_ordering: smartOrdering,
+        total: orders.length,
+      },
+      fetched_at: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('getPendingEmergencyTrainOrders error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error.',
+    });
+  }
+}
+
 // GET /api/orders/stats - Summary Counts for Cards
 async function getOrderStats(req, res) {
   try {
@@ -7136,6 +7225,7 @@ module.exports = {
   createTakeawayOrder,
   getOrders,
   getOrderStats,
+  getPendingEmergencyTrainOrders,
   deleteCancelledOrders,
   deleteOrderById,
   getOrderById,

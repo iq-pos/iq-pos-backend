@@ -44,6 +44,24 @@ const {
 
 const KDS_SYNC_WINDOW_MINUTES_KEY = 'kds_sync_window_minutes';
 const DIRECT_CLOSE_TICKET_KEY = 'direct_close_ticket';
+const PENDING_EMERGENCY_TRAIN_ENABLED_KEY = 'pending_emergency_train_enabled';
+const PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY = 'pending_emergency_train_interval_seconds';
+
+function parsePendingTrainEnabled(raw, fallback = false) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  return parseBooleanSetting(raw, fallback);
+}
+
+function parsePendingTrainIntervalSeconds(raw, fallback = 30) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const n = parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(n) || n < 15) return fallback;
+  return Math.min(3600, n);
+}
 
 /**
  * Parses `kds_sync_window_minutes`: 0 means "All Orders", positive ints
@@ -142,8 +160,18 @@ async function getSettings(req, res) {
     const customerCfg = applyCustomerSettingsDefaults(settingsObj);
     const kdsSyncWindowMinutes = parseKdsSyncWindowMinutes(settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY], 15);
     const directCloseTicket = parseDirectCloseTicket(settingsObj[DIRECT_CLOSE_TICKET_KEY], true);
+    const pendingEmergencyTrainEnabled = parsePendingTrainEnabled(
+      settingsObj[PENDING_EMERGENCY_TRAIN_ENABLED_KEY],
+      false
+    );
+    const pendingEmergencyTrainIntervalSeconds = parsePendingTrainIntervalSeconds(
+      settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY],
+      30
+    );
     settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY] = String(kdsSyncWindowMinutes);
     settingsObj[DIRECT_CLOSE_TICKET_KEY] = directCloseTicket ? 'true' : 'false';
+    settingsObj[PENDING_EMERGENCY_TRAIN_ENABLED_KEY] = pendingEmergencyTrainEnabled ? 'true' : 'false';
+    settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY] = String(pendingEmergencyTrainIntervalSeconds);
 
     const [
       bizTaxCfg,
@@ -200,6 +228,8 @@ async function getSettings(req, res) {
       is_commission_enabled: Boolean(salesCommissionEnabled),
       kds_sync_window_minutes: kdsSyncWindowMinutes,
       direct_close_ticket: directCloseTicket,
+      pending_emergency_train_enabled: pendingEmergencyTrainEnabled,
+      pending_emergency_train_interval_seconds: pendingEmergencyTrainIntervalSeconds,
       settings: settingsObj,
     });
   } catch (error) {
@@ -226,6 +256,10 @@ async function saveStandardSetting(businessId, locationId, keyStr, rawVal) {
     valStr = String(parseKdsSyncWindowMinutes(rawVal, 15));
   } else if (keyStr === DIRECT_CLOSE_TICKET_KEY) {
     valStr = formatBooleanSetting(rawVal, true);
+  } else if (keyStr === PENDING_EMERGENCY_TRAIN_ENABLED_KEY) {
+    valStr = formatBooleanSetting(rawVal, false);
+  } else if (keyStr === PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY) {
+    valStr = String(parsePendingTrainIntervalSeconds(rawVal, 30));
   } else if (keyStr === PRODUCT_BASED_TAX_ENABLED_KEY) {
     const requested = parseBoolSettingFlag(rawVal, false);
     if (requested) {
@@ -593,8 +627,18 @@ async function syncSettings(req, res) {
     const customerCfg = applyCustomerSettingsDefaults(settingsObj);
     const kdsSyncWindowMinutes = parseKdsSyncWindowMinutes(settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY], 15);
     const directCloseTicket = parseDirectCloseTicket(settingsObj[DIRECT_CLOSE_TICKET_KEY], true);
+    const pendingEmergencyTrainEnabled = parsePendingTrainEnabled(
+      settingsObj[PENDING_EMERGENCY_TRAIN_ENABLED_KEY],
+      false
+    );
+    const pendingEmergencyTrainIntervalSeconds = parsePendingTrainIntervalSeconds(
+      settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY],
+      30
+    );
     settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY] = String(kdsSyncWindowMinutes);
     settingsObj[DIRECT_CLOSE_TICKET_KEY] = directCloseTicket ? 'true' : 'false';
+    settingsObj[PENDING_EMERGENCY_TRAIN_ENABLED_KEY] = pendingEmergencyTrainEnabled ? 'true' : 'false';
+    settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY] = String(pendingEmergencyTrainIntervalSeconds);
 
     const roundOffEnabled = settingsObj.round_off_enabled === 'true' || settingsObj.round_off_enabled === '1';
     const roundOffType = settingsObj.round_off_type || 'Round Up';
@@ -646,6 +690,8 @@ async function syncSettings(req, res) {
       is_commission_enabled: Boolean(salesCommissionEnabled),
       kds_sync_window_minutes: kdsSyncWindowMinutes,
       direct_close_ticket: directCloseTicket,
+      pending_emergency_train_enabled: pendingEmergencyTrainEnabled,
+      pending_emergency_train_interval_seconds: pendingEmergencyTrainIntervalSeconds,
       floors,
       tables: formattedTables,
       payment_methods: paymentMethods,
@@ -704,5 +750,7 @@ module.exports = {
   getTaxSettings,
   parseKdsSyncWindowMinutes,
   parseDirectCloseTicket,
+  parsePendingTrainEnabled,
+  parsePendingTrainIntervalSeconds,
   getKdsAndTicketSettings,
 };
