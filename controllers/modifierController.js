@@ -998,6 +998,7 @@ exports.updateModifierSet = async (req, res) => {
       }
 
       await conn.beginTransaction();
+      let affectedProductsForSync = null;
       if (req.body?.update_master === true) {
         const { error, value } = validateModifierSetPayload({
           name: req.body?.name !== undefined ? req.body.name : existingSet.name,
@@ -1021,6 +1022,13 @@ exports.updateModifierSet = async (req, res) => {
           conn.release();
           return res.status(409).json({ success: false, message: `Another modifier set named "${value.name}" already exists.` });
         }
+        const [oldProdRows] = await conn.execute(
+          `SELECT product_id FROM modifier_set_products WHERE business_id = ? AND modifier_set_id = ?`,
+          [businessId, id]
+        );
+        const oldProdIds = oldProdRows.map((r) => Number(r.product_id));
+        affectedProductsForSync = [...new Set([...oldProdIds, ...value.product_ids])];
+
         await conn.execute(`UPDATE modifier_sets SET name = ? WHERE id = ? AND business_id = ?`, [value.name, id, businessId]);
         await conn.execute(`DELETE FROM modifier_set_products WHERE business_id = ? AND modifier_set_id = ?`, [businessId, id]);
         for (let i = 0; i < value.product_ids.length; i += 1) {
@@ -1059,7 +1067,7 @@ exports.updateModifierSet = async (req, res) => {
 
       const [updated] = await fetchModifierSetsForBusiness(db, businessId, { ids: [id], locationId: targetLocId });
       const touchedLocIds = applyRes.updatedLocationIds || [targetLocId];
-      const prodIds = updated ? updated.product_ids : [];
+      const prodIds = affectedProductsForSync || (updated ? updated.product_ids : []);
       const parentComboIds = await getParentComboProductIdsForChildIds(db, businessId, prodIds);
       await markCascadeSync({
         businessId,
