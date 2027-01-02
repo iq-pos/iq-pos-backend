@@ -1659,6 +1659,8 @@ var pendingTrainCustomWrap = document.getElementById('pending-train-custom-wrap'
 var pendingTrainCustomMinsInput = document.getElementById('pending-train-custom-mins');
 var btnTrainMinsDec = document.getElementById('btn-train-mins-dec');
 var btnTrainMinsInc = document.getElementById('btn-train-mins-inc');
+var pendingTrainSpeedSlider = document.getElementById('pending-train-speed-slider');
+var pendingTrainSpeedBadge = document.getElementById('pending-train-speed-badge');
 var trainIntervalPills = document.querySelectorAll('.train-interval-pill');
 var btnSavePendingTrain = document.getElementById('btn-save-pending-train');
 
@@ -1666,6 +1668,16 @@ var TRAIN_INTERVAL_PRESETS = [15, 30, 60];
 var currentPendingTrainEnabled = false;
 var currentPendingTrainIntervalSeconds = 30;
 var currentPendingTrainIsCustom = false;
+var currentPendingTrainSpeed = 50;
+
+function getPendingTrainSpeedLabel(speed) {
+  var s = Number(speed) || 50;
+  if (s <= 15) return 'Extremely Slow';
+  if (s <= 35) return 'Slow';
+  if (s <= 65) return 'Normal';
+  if (s <= 85) return 'Fast';
+  return 'Very Fast';
+}
 
 function formatPendingTrainInterval(seconds) {
   var sec = Number(seconds) || 30;
@@ -1696,6 +1708,12 @@ function renderPendingTrainUI() {
   if (pendingTrainCustomWrap) {
     pendingTrainCustomWrap.style.display = (currentPendingTrainEnabled && currentPendingTrainIsCustom) ? 'flex' : 'none';
   }
+  if (pendingTrainSpeedSlider) {
+    pendingTrainSpeedSlider.value = String(currentPendingTrainSpeed);
+  }
+  if (pendingTrainSpeedBadge) {
+    pendingTrainSpeedBadge.textContent = currentPendingTrainSpeed + '% · ' + getPendingTrainSpeedLabel(currentPendingTrainSpeed);
+  }
 }
 
 function loadPendingTrainSettings(settings, fullData) {
@@ -1716,6 +1734,13 @@ function loadPendingTrainSettings(settings, fullData) {
   if (pendingTrainCustomMinsInput) {
     pendingTrainCustomMinsInput.value = isPreset ? '1' : String(Math.min(60, Math.max(1, Math.round(safeInt / 60))));
   }
+
+  var rawSpeed = (settings && settings.pending_emergency_train_speed !== undefined)
+    ? settings.pending_emergency_train_speed
+    : (fullData && fullData.pending_emergency_train_speed !== undefined ? fullData.pending_emergency_train_speed : 50);
+  var parsedSpeed = parseInt(String(rawSpeed).trim(), 10);
+  currentPendingTrainSpeed = isFinite(parsedSpeed) ? Math.max(1, Math.min(100, parsedSpeed)) : 50;
+
   renderPendingTrainUI();
 }
 
@@ -1777,6 +1802,16 @@ if (pendingTrainCustomMinsInput) {
   });
 }
 
+if (pendingTrainSpeedSlider) {
+  pendingTrainSpeedSlider.addEventListener('input', function () {
+    var parsed = parseInt(String(pendingTrainSpeedSlider.value).trim(), 10);
+    currentPendingTrainSpeed = isFinite(parsed) ? Math.max(1, Math.min(100, parsed)) : 50;
+    if (pendingTrainSpeedBadge) {
+      pendingTrainSpeedBadge.textContent = currentPendingTrainSpeed + '% · ' + getPendingTrainSpeedLabel(currentPendingTrainSpeed);
+    }
+  });
+}
+
 if (btnSavePendingTrain) {
   btnSavePendingTrain.addEventListener('click', function () {
     var intervalToSave = currentPendingTrainIntervalSeconds;
@@ -1793,6 +1828,8 @@ if (btnSavePendingTrain) {
       }
     }
 
+    var speedToSave = Math.max(1, Math.min(100, parseInt(String(currentPendingTrainSpeed), 10) || 50));
+
     btnSavePendingTrain.disabled = true;
     btnSavePendingTrain.textContent = 'Saving…';
 
@@ -1801,12 +1838,14 @@ if (btnSavePendingTrain) {
       settings: {
         pending_emergency_train_enabled: currentPendingTrainEnabled ? 'true' : 'false',
         pending_emergency_train_interval_seconds: String(intervalToSave),
+        pending_emergency_train_speed: String(speedToSave),
       },
     })
       .then(function () {
         btnSavePendingTrain.disabled = false;
         btnSavePendingTrain.textContent = 'Save Pending Emergency Train';
         currentPendingTrainIntervalSeconds = intervalToSave;
+        currentPendingTrainSpeed = speedToSave;
         var isPresetSaved = TRAIN_INTERVAL_PRESETS.indexOf(intervalToSave) !== -1;
         currentPendingTrainIsCustom = !isPresetSaved;
         if (!isPresetSaved && pendingTrainCustomMinsInput) {
@@ -1815,7 +1854,7 @@ if (btnSavePendingTrain) {
         renderPendingTrainUI();
         toast(
           currentPendingTrainEnabled
-            ? 'Pending Emergency Train saved — displays every ' + formatPendingTrainInterval(intervalToSave) + '.'
+            ? 'Pending Emergency Train saved — displays every ' + formatPendingTrainInterval(intervalToSave) + ' at speed ' + speedToSave + '%.'
             : 'Pending Emergency Train disabled and saved.',
           'success'
         );

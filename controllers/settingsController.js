@@ -46,6 +46,7 @@ const KDS_SYNC_WINDOW_MINUTES_KEY = 'kds_sync_window_minutes';
 const DIRECT_CLOSE_TICKET_KEY = 'direct_close_ticket';
 const PENDING_EMERGENCY_TRAIN_ENABLED_KEY = 'pending_emergency_train_enabled';
 const PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY = 'pending_emergency_train_interval_seconds';
+const PENDING_EMERGENCY_TRAIN_SPEED_KEY = 'pending_emergency_train_speed';
 
 function parsePendingTrainEnabled(raw, fallback = false) {
   if (raw === undefined || raw === null || String(raw).trim() === '') {
@@ -61,6 +62,15 @@ function parsePendingTrainIntervalSeconds(raw, fallback = 30) {
   const n = parseInt(String(raw).trim(), 10);
   if (!Number.isFinite(n) || n < 15) return fallback;
   return Math.min(3600, n);
+}
+
+function parsePendingTrainSpeed(raw, fallback = 50) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const n = parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(100, n));
 }
 
 /**
@@ -168,10 +178,15 @@ async function getSettings(req, res) {
       settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY],
       30
     );
+    const pendingEmergencyTrainSpeed = parsePendingTrainSpeed(
+      settingsObj[PENDING_EMERGENCY_TRAIN_SPEED_KEY],
+      50
+    );
     settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY] = String(kdsSyncWindowMinutes);
     settingsObj[DIRECT_CLOSE_TICKET_KEY] = directCloseTicket ? 'true' : 'false';
     settingsObj[PENDING_EMERGENCY_TRAIN_ENABLED_KEY] = pendingEmergencyTrainEnabled ? 'true' : 'false';
     settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY] = String(pendingEmergencyTrainIntervalSeconds);
+    settingsObj[PENDING_EMERGENCY_TRAIN_SPEED_KEY] = String(pendingEmergencyTrainSpeed);
 
     const [
       bizTaxCfg,
@@ -230,6 +245,7 @@ async function getSettings(req, res) {
       direct_close_ticket: directCloseTicket,
       pending_emergency_train_enabled: pendingEmergencyTrainEnabled,
       pending_emergency_train_interval_seconds: pendingEmergencyTrainIntervalSeconds,
+      pending_emergency_train_speed: pendingEmergencyTrainSpeed,
       settings: settingsObj,
     });
   } catch (error) {
@@ -260,6 +276,8 @@ async function saveStandardSetting(businessId, locationId, keyStr, rawVal) {
     valStr = formatBooleanSetting(rawVal, false);
   } else if (keyStr === PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY) {
     valStr = String(parsePendingTrainIntervalSeconds(rawVal, 30));
+  } else if (keyStr === PENDING_EMERGENCY_TRAIN_SPEED_KEY) {
+    valStr = String(parsePendingTrainSpeed(rawVal, 50));
   } else if (keyStr === PRODUCT_BASED_TAX_ENABLED_KEY) {
     const requested = parseBoolSettingFlag(rawVal, false);
     if (requested) {
@@ -635,10 +653,15 @@ async function syncSettings(req, res) {
       settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY],
       30
     );
+    const pendingEmergencyTrainSpeed = parsePendingTrainSpeed(
+      settingsObj[PENDING_EMERGENCY_TRAIN_SPEED_KEY],
+      50
+    );
     settingsObj[KDS_SYNC_WINDOW_MINUTES_KEY] = String(kdsSyncWindowMinutes);
     settingsObj[DIRECT_CLOSE_TICKET_KEY] = directCloseTicket ? 'true' : 'false';
     settingsObj[PENDING_EMERGENCY_TRAIN_ENABLED_KEY] = pendingEmergencyTrainEnabled ? 'true' : 'false';
     settingsObj[PENDING_EMERGENCY_TRAIN_INTERVAL_SECONDS_KEY] = String(pendingEmergencyTrainIntervalSeconds);
+    settingsObj[PENDING_EMERGENCY_TRAIN_SPEED_KEY] = String(pendingEmergencyTrainSpeed);
 
     const roundOffEnabled = settingsObj.round_off_enabled === 'true' || settingsObj.round_off_enabled === '1';
     const roundOffType = settingsObj.round_off_type || 'Round Up';
@@ -692,6 +715,7 @@ async function syncSettings(req, res) {
       direct_close_ticket: directCloseTicket,
       pending_emergency_train_enabled: pendingEmergencyTrainEnabled,
       pending_emergency_train_interval_seconds: pendingEmergencyTrainIntervalSeconds,
+      pending_emergency_train_speed: pendingEmergencyTrainSpeed,
       floors,
       tables: formattedTables,
       payment_methods: paymentMethods,
@@ -752,5 +776,6 @@ module.exports = {
   parseDirectCloseTicket,
   parsePendingTrainEnabled,
   parsePendingTrainIntervalSeconds,
+  parsePendingTrainSpeed,
   getKdsAndTicketSettings,
 };
